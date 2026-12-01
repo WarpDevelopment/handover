@@ -1,15 +1,15 @@
-# Handover test build: Windows retest (10 minutes)
+# Handover test build: Windows retest (15 minutes)
 
-Thank you again. This is a short second round on **the build you were sent with this script**, for the same tester. It covers only five things that went wrong or looked odd on 24 Nov. Nothing you see can be "your fault". Write what you saw on the line **"What happened: ____"** and in the small **results table at the end of this file**. Take a screenshot (Windows key + Shift + S) whenever something looks wrong.
+Thank you again. This is a short second round on **the build you were sent with this script**, for the same tester. It covers only six things that went wrong or looked odd on 24 Nov. Nothing you see can be "your fault". Write what you saw on the line **"What happened: ____"** and in the small **results table at the end of this file**. Take a screenshot (Windows key + Shift + S) whenever something looks wrong.
 
 **Test data only**, as before. The "TEST BUILD" banner is still there as a reminder.
 
 ## Before you start
 
-- **Time:** about 10 minutes.
+- **Time:** about 15 minutes.
 - **Install the build you were sent with this script first.** Run the installer as before (SmartScreen: **More info**, then **Run anyway**). It replaces the old one.
-- **Do the checks in this order.** Check A uses one short recording; Check B needs its own new one.
-- **What to send back:** this file with the results table filled in (it is not the old results form), the new package `.zip`, `reviewed-1.json`, `reviewed-2.json` and `manifest.json` from Check B, and any screenshots.
+- **Do the checks in this order: A, B, C, D, F, then E.** Check A uses one short recording; Check B needs its own new one. Check E uninstalls the app, so it comes last.
+- **What to send back:** this file with the results table filled in (it is not the old results form), the new package `.zip`, `reviewed-1.json`, `reviewed-2.json` and `manifest.json` from Check B, the diagnostics zip from Check F, and any screenshots.
 
 ## Check A: no narration warning in the log
 
@@ -68,6 +68,28 @@ What happened: ____ (copy the whole note exactly as it reads)
 What you should see: **no** "Not observed" line for the paused stretch, because you were not recording then.
 What happened: ____
 
+## Check F: the microphone meter and narration (about 5 minutes)
+
+On 24 Nov narration "did not work" on this PC, and nothing on screen said why. This build shows a level when sound arrives and says in words when it does not. Use the microphone you normally speak into. Do this check **before** Check E (Check E uninstalls the app).
+
+1. In the Handover window switch **Narrate** on. If a message appears instead (for example "Windows is blocking the microphone. Open Settings > Privacy & security > Microphone and turn on 'Let desktop apps access your microphone'."), copy it exactly, do what it says, and switch **Narrate** on again. Then open the gear (**Recording settings**). Write down the microphone name shown under **Microphone**. Speak: the **Level** bar next to it should move. (If there is no **Level** bar in your build, write "no level bar" and carry on.)
+2. Start a recording (Ctrl + Shift + R). Say two sentences out loud, for example "I am testing narration. This is the second sentence." The microphone button on the floating bar should say **On** and show a small level that moves while you speak.
+3. Mute your microphone (the mute key on the laptop or headset, or Windows Settings > System > Sound > Input, volume 0). Wait 5 seconds. The button should say **No sound**; holding the mouse over it shows "No sound from (your microphone). Check that it is not muted, or choose another microphone." Unmute and speak: **No sound** should go away. If the button instead turns red and says **Retry**, a small panel opens above the bar with a message: copy it exactly (for example "The microphone is on but no audio is arriving.").
+4. Stop the recording (**Done**), wait a minute, and open it in **Review sessions**. Write down exactly what the **Voice narration** line says. Then open `%LOCALAPPDATA%\Handover\sessions`, the folder of this recording (the newest), and open `narration.json` in Notepad: note whether your two sentences are in it.
+5. Open `%APPDATA%\Handover\logs`, the newest log, press Ctrl + F and search for `microphone segment`. Copy every line that matches (there may be several, for example `microphone segment ended: …`). Also search for `narration segment is silent` and `Windows is blocking`, and copy any match.
+6. Only if you are willing: Windows Settings > Privacy & security > Microphone, turn **Let desktop apps access your microphone** off. In Handover switch **Narrate** off and on again, then start a new recording with Narrate on, and write down exactly what Handover shows (on the Narrate switch and on the floating bar). Stop that recording, and **turn the setting back on** afterwards.
+7. Right-click the Handover icon in the system tray (near the clock), choose **Save diagnostics…**, and send the zip it puts on the Desktop.
+
+What you should see: a moving level in steps 1 and 2; **No sound** in step 3 that clears when you unmute; in step 4 **Voice narration** saying "transcribed (… segments)" and your sentences in `narration.json`; in step 6 the message about Windows blocking the microphone.
+If step 4 shows one of these instead, write it down exactly; each one tells us where it went wrong:
+- "Voice was on but nothing was recorded": no audio reached Handover at all.
+- "Voice was on but only silence was recorded": the microphone sent only silence (muted, or the wrong input).
+- "The recording is too quiet to transcribe": words were heard but very quietly.
+- "No speech found in the recording": sound arrived but no words were recognised.
+- "recorded, not transcribed yet": wait another minute and look again.
+
+What happened: ____
+
 ## Check E: uninstall leaves no installer copy
 
 1. Start → **Settings** → **Apps** → **Installed apps**. Find **Handover**, click the three dots, then **Uninstall**, and confirm.
@@ -95,6 +117,12 @@ Mark each check **pass**, **fail** or **partly**. "What happened" can be one lin
 | D: "Not observed" and "administrator window" note in `PROCESS.md` | | | |
 | D: line with `"reason":"elevated_window"` in `gaps.jsonl` | | | |
 | D: paused version, no "Not observed" line for the paused stretch | | | |
+| F1: settings **Level** bar moves when you speak (write the microphone name) | | | |
+| F2: floating bar shows **On** with a level that moves | | | |
+| F3: **No sound** appears when muted and clears when unmuted (or the red message, copied) | | | |
+| F4: **Voice narration** line (exact text) and whether your sentences are in `narration.json` | | | |
+| F5: every `microphone segment` log line copied | | | |
+| F6: what Handover showed with the Windows microphone setting off (exact text) | | | |
 | E: no `handover-updater` folder after uninstall | | | |
 
 Anything else you noticed is welcome too. Thank you.
