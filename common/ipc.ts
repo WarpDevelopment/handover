@@ -350,6 +350,8 @@ export const IPC = {
   microphoneDevice: "microphone:device",
   microphoneSettingsChanged: "microphone:settings-changed",
   microphoneLevel: "microphone:level",
+  microphoneMeterStart: "microphone:meter-start",
+  microphoneMeterStop: "microphone:meter-stop",
   screenSettings: "screen:settings",
   screenSource: "screen:source",
   screenSettingsChanged: "screen:settings-changed",
@@ -435,6 +437,9 @@ export interface HandoverApi {
   ): () => void;
   /** Live microphone level while a narration segment is capturing. */
   onMicrophoneLevel(cb: (update: MicrophoneLevelUpdate) => void): () => void;
+  /** Settings-panel test meter for the selected microphone (no recording). */
+  startMicrophoneMeter(): Promise<{ ok: boolean; error?: string }>;
+  stopMicrophoneMeter(): Promise<{ ok: boolean }>;
   screenSettings(): Promise<ScreenSettingsStatus>;
   selectScreen(sourceId: string): Promise<ScreenSettingsResult>;
   onScreenSettingsChanged(

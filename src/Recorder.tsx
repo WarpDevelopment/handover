@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import type {
   DoctorReport,
+  MicrophoneLevelUpdate,
   MicrophoneSettingsStatus,
   NarrationStatus,
   RecorderStatus,
@@ -58,6 +59,10 @@ export function Recorder() {
   const [showRecordingWarning, setShowRecordingWarning] = useState(false);
   const [warningStarting, setWarningStarting] = useState(false);
   const [showNarrationSettings, setShowNarrationSettings] = useState(false);
+  const [micLevel, setMicLevel] = useState<MicrophoneLevelUpdate>({
+    level: 0,
+    state: "no-data",
+  });
   const [narrationLanguage, setSelectedNarrationLanguage] =
     useState<NarrationLanguage>(DEFAULT_NARRATION_LANGUAGE);
   const [sensitive, setSensitive] = useState<SensitiveModelStatus | null>(null);
@@ -281,6 +286,28 @@ export function Recorder() {
     }
     setMicrophonePending(false);
   }, [microphoneSettings]);
+
+  // Test meter: a live level for the selected microphone while the settings
+  // panel is open and nothing is recording. The effect restarts on a device
+  // change and its cleanup stops the stream (closing the OS microphone
+  // indicator) when the panel closes, a recording starts or the window unmounts.
+  // It waits for microphone permission so opening the panel never prompts.
+  const meterWanted =
+    showNarrationSettings &&
+    !recording &&
+    !transitioning &&
+    microphoneSettings?.permission === "granted";
+  const meterDeviceId = microphoneSettings?.selectedDeviceId ?? "";
+  useEffect(() => {
+    if (!meterWanted) return;
+    const off = window.handover.onMicrophoneLevel(setMicLevel);
+    void window.handover.startMicrophoneMeter();
+    return () => {
+      off();
+      void window.handover.stopMicrophoneMeter();
+      setMicLevel({ level: 0, state: "no-data" });
+    };
+  }, [meterWanted, meterDeviceId]);
 
   const selectMicrophone = useCallback(async (deviceId: string) => {
     setMicrophonePending(true);
@@ -508,6 +535,26 @@ export function Recorder() {
                 ▾
               </span>
             </div>
+            {meterWanted && (
+              <div className="narrate-meter-row">
+                <span className="narrate-meter-label">Level</span>
+                <div className="narrate-meter-body">
+                  <div className="narrate-meter" aria-hidden="true">
+                    <div
+                      className="narrate-meter-fill"
+                      style={{ transform: `scaleX(${micLevel.level})` }}
+                    />
+                  </div>
+                  <span className="narrate-meter-note" role="status" aria-live="polite">
+                    {micLevel.state === "dead"
+                      ? "No sound"
+                      : micLevel.state === "no-data"
+                        ? "Speak to test"
+                        : ""}
+                  </span>
+                </div>
+              </div>
+            )}
             <label htmlFor="recording-screen">Screen</label>
             <div className="narrate-select-wrap">
               <select
