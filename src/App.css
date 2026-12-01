@@ -1273,6 +1273,46 @@ dialog.ai-connection-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
     color: var(--hud-accent);
   }
 
+  .recording-microphone {
+    position: relative;
+  }
+
+  .recording-microphone-meter {
+    position: absolute;
+    left: 7px;
+    right: 7px;
+    bottom: 3px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .recording-microphone-meter-fill {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: currentColor;
+    transform-origin: left center;
+    transition: transform 90ms linear;
+  }
+
+  .recording-microphone-split.no-sound {
+    border-color: color-mix(in srgb, var(--hud-warn) 55%, transparent);
+    background: color-mix(in srgb, var(--hud-warn) 14%, transparent);
+    color: var(--hud-warn);
+  }
+
+  .recording-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
   .recording-microphone-split.error {
     border-color: color-mix(in srgb, var(--hud-warn) 55%, transparent);
     color: var(--hud-warn);

@@ -65,7 +65,80 @@ if (navigator.mediaDevices) {
   void publishMicrophones();
 }
 
+/** @type {AudioContext | null} */
+let levelContext = null;
+let levelTimer = null;
+
+function stopLevelTap() {
+  if (levelTimer) clearInterval(levelTimer);
+  levelTimer = null;
+  const ctx = levelContext;
+  levelContext = null;
+  if (ctx) {
+    try {
+      void ctx.close().catch(() => undefined);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+// Side-branch level meter. Never touches what MediaRecorder records: it reads
+// the same stream through an AnalyserNode that is connected to nothing. The
+// preload only samples; the logic that interprets the numbers is in
+// common/audio-level.ts (main side).
+function startLevelTap(id, mediaStream) {
+  try {
+    const AudioContextClass = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AudioContextClass) throw new Error("AudioContext is unavailable.");
+    const ctx = new AudioContextClass();
+    levelContext = ctx;
+    const source = ctx.createMediaStreamSource(mediaStream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    source.connect(analyser);
+    const data = new Float32Array(analyser.fftSize);
+    if (ctx.state !== "running") {
+      ipcRenderer.send("audio:level-unavailable", id, "context not running", ctx.state);
+      stopLevelTap();
+      return;
+    }
+    levelTimer = setInterval(() => {
+      try {
+        if (captureId !== id || ctx.state !== "running") return;
+        analyser.getFloatTimeDomainData(data);
+        let peak = 0;
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = data[i];
+          const a = v < 0 ? -v : v;
+          if (a > peak) peak = a;
+          sum += v * v;
+        }
+        ipcRenderer.send("audio:level", id, peak, Math.sqrt(sum / data.length));
+      } catch {
+        // a failing reading must never affect the recording
+      }
+    }, 100);
+    ipcRenderer.send("audio:level-state", id, ctx.state);
+  } catch (error) {
+    const detail = serializeError(error);
+    try {
+      ipcRenderer.send(
+        "audio:level-unavailable",
+        id,
+        detail.message || detail.name || "tap failed",
+        levelContext ? levelContext.state : "none",
+      );
+    } catch {
+      // ignore
+    }
+    stopLevelTap();
+  }
+}
+
 function cleanup() {
+  stopLevelTap();
   try {
     if (stream) for (const track of stream.getTracks()) track.stop();
   } catch {
@@ -154,7 +227,10 @@ ipcRenderer.on("audio:start", async (_event, opts) => {
     const detail = serializeError(err);
     ipcRenderer.send("audio:error", id, detail.message, detail.name);
     ipcRenderer.send("audio:stopped", id, epochNow());
+    return;
   }
+  // Own try/catch (inside startLevelTap): a tap failure cannot abort capture.
+  if (captureId === id && stream) startLevelTap(id, stream);
 });
 
 ipcRenderer.on("audio:probe", async (_event, opts) => {

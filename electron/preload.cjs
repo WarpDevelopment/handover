@@ -13,6 +13,7 @@ const IPC = {
   microphoneNarration: "microphone:narration",
   microphoneDevice: "microphone:device",
   microphoneSettingsChanged: "microphone:settings-changed",
+  microphoneLevel: "microphone:level",
   screenSettings: "screen:settings",
   screenSource: "screen:source",
   screenSettingsChanged: "screen:settings-changed",
@@ -105,6 +106,11 @@ const api = {
     const listener = (_event, status) => cb(status);
     ipcRenderer.on(IPC.microphoneSettingsChanged, listener);
     return () => ipcRenderer.removeListener(IPC.microphoneSettingsChanged, listener);
+  },
+  onMicrophoneLevel: (cb) => {
+    const listener = (_event, update) => cb(update);
+    ipcRenderer.on(IPC.microphoneLevel, listener);
+    return () => ipcRenderer.removeListener(IPC.microphoneLevel, listener);
   },
   screenSettings: () => ipcRenderer.invoke(IPC.screenSettings),
   selectScreen: (sourceId) => ipcRenderer.invoke(IPC.screenSource, sourceId),

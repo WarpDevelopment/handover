@@ -111,6 +111,7 @@ const sensitiveModels = new SensitiveModelManager((status) =>
 );
 const microphones = new AudioRecorder((status) =>
   broadcast(IPC.microphoneSettingsChanged, status),
+  (update) => broadcast(IPC.microphoneLevel, update),
 );
 const screens = new ScreenSourceService((status) =>
   broadcast(IPC.screenSettingsChanged, status),

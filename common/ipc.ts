@@ -1,7 +1,10 @@
+import type { MicrophoneLevelUpdate } from "./audio-level";
 import type { MicrophoneDevice } from "./microphone";
 import type { NarrationLanguage, NarrationQuality } from "./narration";
 import type { ScreenSource } from "./screen";
 import type { RecorderState } from "./types";
+
+export type { MicrophoneLevelUpdate } from "./audio-level";
 import type {
   SupportedShellId,
   TerminalActionResult,
@@ -342,6 +345,7 @@ export const IPC = {
   microphoneNarration: "microphone:narration",
   microphoneDevice: "microphone:device",
   microphoneSettingsChanged: "microphone:settings-changed",
+  microphoneLevel: "microphone:level",
   screenSettings: "screen:settings",
   screenSource: "screen:source",
   screenSettingsChanged: "screen:settings-changed",
@@ -425,6 +429,8 @@ export interface HandoverApi {
   onMicrophoneSettingsChanged(
     cb: (status: MicrophoneSettingsStatus) => void,
   ): () => void;
+  /** Live microphone level while a narration segment is capturing. */
+  onMicrophoneLevel(cb: (update: MicrophoneLevelUpdate) => void): () => void;
   screenSettings(): Promise<ScreenSettingsStatus>;
   selectScreen(sourceId: string): Promise<ScreenSettingsResult>;
   onScreenSettingsChanged(
