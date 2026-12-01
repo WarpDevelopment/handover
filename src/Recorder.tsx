@@ -349,7 +349,7 @@ export function Recorder() {
           {recording
             ? `${status?.eventCount ?? 0} events captured`
             : justSaved
-              ? "Capture saved. Open Sessions to review"
+              ? (status?.lastFinish?.warning ?? "Capture saved. Open Sessions to review")
               : justDiscarded
                 ? "Recording discarded"
               : screenSettings?.error

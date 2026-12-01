@@ -1,7 +1,9 @@
-import type {
-  NarrationLanguage,
-  NarrationQuality,
-  NarrationSegment,
+import { DEAD_PEAK_DB } from "../../common/audio-level";
+import {
+  isSilentRecording,
+  type NarrationLanguage,
+  type NarrationQuality,
+  type NarrationSegment,
 } from "../../common/narration";
 import { decodeAudioFile } from "../audio/decode";
 import { createLogger } from "../logger";
@@ -54,16 +56,42 @@ export async function transcribeNarration(
   const levels = signalLevelsDb(samples);
   const quality: NarrationQuality = { droppedQuietChunks, ...levels };
   log.info(`transcribed ${raw.length} chunks -> ${segments.length} narration segments`);
-  const quiet = isTooQuiet(segments.length, droppedQuietChunks);
-  const levelText = `peak ${fmtDb(levels.peakDb)} dBFS, rms ${fmtDb(levels.rmsDb)} dBFS`;
-  if (quiet) {
-    log.warn(
-      `narration looks too quiet: ${droppedQuietChunks} chunks with text dropped, ${levelText}`,
-    );
-  } else if (droppedQuietChunks > 0) {
-    log.info(`silence gate dropped ${droppedQuietChunks} chunks with text, ${levelText}`);
-  }
+  const levelLog = narrationLevelLog(segments.length, droppedQuietChunks, levels);
+  if (levelLog?.level === "warn") log.warn(levelLog.text);
+  else if (levelLog) log.info(levelLog.text);
   return { model: narrationModelId(), segments, quality };
+}
+
+/**
+ * The log line about one segment's decoded level, or null when there is
+ * nothing to say. Silence below the level tap's dead line comes first: it is
+ * decided from the decoded samples, so a broken tap can never cause it.
+ */
+export function narrationLevelLog(
+  keptSegments: number,
+  droppedQuietChunks: number,
+  levels: { peakDb: number | null; rmsDb: number | null },
+): { level: "warn" | "info"; text: string } | null {
+  const levelText = `peak ${fmtDb(levels.peakDb)} dBFS, rms ${fmtDb(levels.rmsDb)} dBFS`;
+  if (isSilentRecording({ droppedQuietChunks, ...levels })) {
+    return {
+      level: "warn",
+      text: `narration segment is silent: decoded ${levelText} (dead line ${DEAD_PEAK_DB} dBFS)`,
+    };
+  }
+  if (isTooQuiet(keptSegments, droppedQuietChunks)) {
+    return {
+      level: "warn",
+      text: `narration looks too quiet: ${droppedQuietChunks} chunks with text dropped, ${levelText}`,
+    };
+  }
+  if (droppedQuietChunks > 0) {
+    return {
+      level: "info",
+      text: `silence gate dropped ${droppedQuietChunks} chunks with text, ${levelText}`,
+    };
+  }
+  return null;
 }
 
 export interface RawChunk {

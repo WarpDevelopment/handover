@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { narrationResultLabel } from "../common/narration";
 import { deleteSession, listSessions } from "./sessions";
 
 test("session size includes every artifact and deletion removes the whole directory", async () => {
@@ -51,6 +52,7 @@ test("session size includes every artifact and deletion removes the whole direct
       "hasNarration",
       "hasVideo",
       "id",
+      "narrationAttempted",
       "narrationLanguage",
       "narrationQuality",
       "narrationSegmentCount",
@@ -64,6 +66,44 @@ test("session size includes every artifact and deletion removes the whole direct
 
     await deleteSession(id);
     await assert.rejects(access(dir), { code: "ENOENT" });
+  } finally {
+    if (previousRoot === undefined) delete process.env.HANDOVER_SESSIONS_DIR;
+    else process.env.HANDOVER_SESSIONS_DIR = previousRoot;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Item 2 (rows 6, 7): the marker a session leaves when Narrate was on and nothing was saved.
+test("item 2: an attempted-but-empty narration is not shown as audio waiting for transcription", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "handover-sessions-"));
+  const previousRoot = process.env.HANDOVER_SESSIONS_DIR;
+  process.env.HANDOVER_SESSIONS_DIR = root;
+  try {
+    const write = async (id: string, audio: unknown) => {
+      const dir = path.join(root, id);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "session.json"), JSON.stringify({ id, startedAt: 1_000, stoppedAt: 2_000 }));
+      if (audio !== undefined) await writeFile(path.join(dir, "audio.json"), JSON.stringify(audio));
+    };
+    await write("attempted", { version: 2, narrationLanguage: "en", segments: [], attempted: true });
+    await write("narrate-off", undefined);
+
+    const byId = new Map((await listSessions()).map((s) => [s.id, s]));
+    const attempted = byId.get("attempted");
+    assert.equal(attempted?.hasAudio, false, "nothing to transcribe: no Transcribe button");
+    assert.equal(attempted?.narrationAttempted, true);
+    assert.equal(
+      narrationResultLabel({
+        hasNarration: attempted?.hasNarration ?? false,
+        hasAudio: attempted?.hasAudio ?? false,
+        segmentCount: attempted?.narrationSegmentCount ?? null,
+        narrationAttempted: attempted?.narrationAttempted,
+      }),
+      "Voice was on but nothing was recorded",
+    );
+    const off = byId.get("narrate-off");
+    assert.equal(off?.hasAudio, false);
+    assert.equal(off?.narrationAttempted, false);
   } finally {
     if (previousRoot === undefined) delete process.env.HANDOVER_SESSIONS_DIR;
     else process.env.HANDOVER_SESSIONS_DIR = previousRoot;

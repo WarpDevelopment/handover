@@ -11,6 +11,7 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
 } from "electron";
 
 import { FULL_CAPTURE } from "../common/config";
@@ -112,6 +113,11 @@ const sensitiveModels = new SensitiveModelManager((status) =>
 const microphones = new AudioRecorder((status) =>
   broadcast(IPC.microphoneSettingsChanged, status),
   (update) => broadcast(IPC.microphoneLevel, update),
+  {
+    platform: process.platform,
+    // On Windows this is the "Let desktop apps access your microphone" setting.
+    microphoneAccessStatus: () => systemPreferences.getMediaAccessStatus("microphone"),
+  },
 );
 const screens = new ScreenSourceService((status) =>
   broadcast(IPC.screenSettingsChanged, status),
