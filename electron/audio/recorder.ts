@@ -13,7 +13,18 @@ import {
   type AudioSegment,
   type LegacyAudioMetadata,
 } from "../../common/audio";
+import {
+  formatDb,
+  LevelDetector,
+  LevelWatchdog,
+  meterFraction,
+  SegmentLevelStats,
+  Throttle,
+  toDb,
+  type MicrophoneLevelState,
+} from "../../common/audio-level";
 import type {
+  MicrophoneLevelUpdate,
   MicrophonePermissionState,
   MicrophoneSettingsResult,
   MicrophoneSettingsStatus,
@@ -66,6 +77,16 @@ interface PendingSegment {
   startedResolve: ((device: MicrophoneDevice) => void) | null;
   startedReject: ((error: Error) => void) | null;
   stoppedResolve: (() => void) | null;
+  /** Non-empty chunks received. */
+  chunks: number;
+  /** Level tap bookkeeping; purely informational, never decides anything. */
+  stats: SegmentLevelStats;
+  detector: LevelDetector;
+  throttle: Throttle;
+  tap: string;
+  lastLevelState: MicrophoneLevelState;
+  watchdog: LevelWatchdog;
+  watchdogTimer: NodeJS.Timeout | null;
 }
 
 interface StoredPreferences {
@@ -119,6 +140,8 @@ export class AudioRecorder {
     private readonly onSettingsChanged: (
       status: MicrophoneSettingsStatus,
     ) => void = () => undefined,
+    private readonly onLevel: (update: MicrophoneLevelUpdate) => void = () =>
+      undefined,
   ) {}
 
   createSession(
@@ -161,6 +184,9 @@ export class AudioRecorder {
       ipcMain.removeListener("audio:devices", this.onDevices);
       ipcMain.removeListener("audio:device-error", this.onDeviceError);
       ipcMain.removeListener("audio:probe-result", this.onProbeResult);
+      ipcMain.removeListener("audio:level", this.onLevelReading);
+      ipcMain.removeListener("audio:level-unavailable", this.onLevelUnavailable);
+      ipcMain.removeListener("audio:level-state", this.onLevelState);
       this.ipcRegistered = false;
     }
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
@@ -347,6 +373,16 @@ export class AudioRecorder {
       startedResolve: null,
       startedReject: null,
       stoppedResolve: null,
+      chunks: 0,
+      stats: new SegmentLevelStats(),
+      detector: new LevelDetector(),
+      // 90 ms, not 100: the 100 ms timer in the capture window jitters, and a
+      // strict 100 would drop every other reading.
+      throttle: new Throttle(90),
+      tap: "not started",
+      lastLevelState: "no-data",
+      watchdog: new LevelWatchdog(),
+      watchdogTimer: null,
     };
     stream.once("error", (error) => {
       active.failed = true;
@@ -425,6 +461,22 @@ export class AudioRecorder {
 
     await closeStream(active.stream);
     this.active = null;
+    if (active.watchdogTimer) clearInterval(active.watchdogTimer);
+    active.watchdogTimer = null;
+    this.onLevel({ level: 0, state: "no-data" });
+    const levels = active.stats.summary();
+    log.info(
+      `microphone segment ended: ${active.id} device="${active.device?.label ?? "unknown"}" ` +
+        `bytes=${active.bytes} chunks=${active.chunks} ` +
+        `durationMs=${
+          active.startEpoch != null && active.stopEpoch != null
+            ? Math.round(active.stopEpoch - active.startEpoch)
+            : "n/a"
+        } ` +
+        `peakDb=${formatDb(levels.peakDb)} meanRmsDb=${formatDb(levels.meanRmsDb)} ` +
+        `levels=${levels.count} deadSeconds=${active.detector.deadSeconds} ` +
+        `tap=${active.tap}${active.failed ? " failed=true" : ""}`,
+    );
 
     if (
       active.failed ||
@@ -451,6 +503,13 @@ export class AudioRecorder {
       videoStartMs: null,
       videoEndMs: null,
       bytes: active.bytes,
+      chunks: active.chunks,
+      ...(levels.count > 0
+        ? {
+            peakDb: Math.round(levels.peakDb * 10) / 10,
+            rmsDb: Math.round(levels.meanRmsDb * 10) / 10,
+          }
+        : {}),
     };
     this.segments.push(segment);
     log.info(
@@ -507,6 +566,7 @@ export class AudioRecorder {
     const active = this.ownedSegment(event, id);
     if (!active || !(chunk instanceof Uint8Array) || chunk.byteLength === 0) return;
     const buffer = Buffer.from(chunk);
+    active.chunks += 1;
     active.bytes += buffer.byteLength;
     active.stream.write(buffer);
   };
@@ -529,6 +589,62 @@ export class AudioRecorder {
     this.settingsError = null;
     this.emitSettings();
     log.info("microphone segment started:", device.label, "at", epoch);
+  };
+
+  /** Level reading from the capture window's side-branch analyser. */
+  private readonly onLevelReading = (
+    event: IpcMainEvent,
+    id: string,
+    peak: unknown,
+    rms: unknown,
+  ) => {
+    try {
+      const active = this.ownedSegment(event, id);
+      if (!active || typeof peak !== "number" || typeof rms !== "number") return;
+      const now = Date.now();
+      active.watchdog.reading(now);
+      if (!active.watchdogTimer) {
+        // Readings that stop (the tap's context left `running`) must not leave
+        // a stale level or "No sound" on the bar: reset it to no-data.
+        active.watchdogTimer = setInterval(() => {
+          if (this.active !== active || !active.watchdog.check(Date.now())) return;
+          active.detector.markNoData();
+          active.lastLevelState = "no-data";
+          this.onLevel({ level: 0, state: "no-data" });
+        }, 250);
+      }
+      active.stats.add(peak, rms);
+      const state = active.detector.update(now, peak);
+      const changed = state !== active.lastLevelState;
+      active.lastLevelState = state;
+      if (!changed && !active.throttle.allow(now)) return;
+      if (changed) active.throttle.allow(now);
+      this.onLevel({ level: meterFraction(toDb(peak)), state });
+    } catch (error) {
+      log.warn("level reading ignored:", errorMessage(error));
+    }
+  };
+
+  private readonly onLevelUnavailable = (
+    event: IpcMainEvent,
+    id: string,
+    reason: unknown,
+    contextState: unknown,
+  ) => {
+    const active = this.ownedSegment(event, id);
+    if (!active) return;
+    active.tap = `unavailable (${String(reason)}; context ${String(contextState)})`;
+    log.warn("microphone level tap unavailable:", active.tap);
+  };
+
+  private readonly onLevelState = (
+    event: IpcMainEvent,
+    id: string,
+    contextState: unknown,
+  ) => {
+    const active = this.ownedSegment(event, id);
+    if (!active) return;
+    active.tap = String(contextState);
   };
 
   private readonly onStopped = (
@@ -567,7 +683,11 @@ export class AudioRecorder {
       this.settingsError = reason;
       this.emitSettings();
     }
-    log.warn("microphone unavailable:", reason);
+    log.warn(
+      "microphone unavailable:",
+      reason,
+      errorName ? `(${errorName})` : "",
+    );
     if (active.startEpoch == null) {
       active.failed = true;
       active.startedReject?.(new Error(reason));
@@ -728,6 +848,9 @@ export class AudioRecorder {
     ipcMain.on("audio:devices", this.onDevices);
     ipcMain.on("audio:device-error", this.onDeviceError);
     ipcMain.on("audio:probe-result", this.onProbeResult);
+    ipcMain.on("audio:level", this.onLevelReading);
+    ipcMain.on("audio:level-unavailable", this.onLevelUnavailable);
+    ipcMain.on("audio:level-state", this.onLevelState);
     this.ipcRegistered = true;
   }
 

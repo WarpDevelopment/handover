@@ -20,6 +20,11 @@ export interface AudioSegment {
   videoStartMs: number | null;
   videoEndMs: number | null;
   bytes: number;
+  /** Capture diagnostics, absent in older recordings. dBFS, from the level tap. */
+  peakDb?: number;
+  rmsDb?: number;
+  /** Chunks MediaRecorder delivered for this segment. */
+  chunks?: number;
 }
 
 export interface AudioManifestV2 {

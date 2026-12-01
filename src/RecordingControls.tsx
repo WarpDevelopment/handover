@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
+  MicrophoneLevelUpdate,
   MicrophoneSettingsStatus,
   RecorderStatus,
 } from "../common/ipc";
@@ -21,6 +22,10 @@ export function RecordingControls() {
   const [elapsed, setElapsed] = useState(0);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [showMicrophoneMenu, setShowMicrophoneMenu] = useState(false);
+  const [micLevel, setMicLevel] = useState<MicrophoneLevelUpdate>({
+    level: 0,
+    state: "no-data",
+  });
   const [microphonePending, setMicrophonePending] = useState(false);
   const [devicePending, setDevicePending] = useState(false);
   const [finishPending, setFinishPending] = useState<"done" | "discard" | null>(null);
@@ -43,6 +48,7 @@ export function RecordingControls() {
     const offStatus = window.handover.onStatusChanged(setStatus);
     const offMicrophones =
       window.handover.onMicrophoneSettingsChanged(setMicrophoneSettings);
+    const offLevel = window.handover.onMicrophoneLevel(setMicLevel);
     const offTerminal =
       window.handover.onTerminalStatusChanged(setTerminalStatus);
     const offTerminalFinish =
@@ -56,6 +62,7 @@ export function RecordingControls() {
     return () => {
       offStatus();
       offMicrophones();
+      offLevel();
       offTerminal();
       offTerminalFinish();
       offActionError();
@@ -248,6 +255,7 @@ export function RecordingControls() {
   const lifecycleBusy = finishPending !== null || transitionBusy || !recording;
   const microphoneOn = status?.microphone.state === "on";
   const microphoneError = status?.microphone.state === "error";
+  const noSound = microphoneOn && micLevel.state === "dead";
   const narrationLanguage = narrationLanguageLabel(
     status?.narrationLanguage ?? DEFAULT_NARRATION_LANGUAGE,
   );
@@ -465,7 +473,7 @@ export function RecordingControls() {
             ref={microphoneControlRef}
             className={`recording-microphone-split ${
               microphoneOn ? "on" : ""
-            } ${microphoneError ? "error" : ""}`}
+            } ${microphoneError ? "error" : ""} ${noSound ? "no-sound" : ""}`}
           >
             <button
               className="recording-microphone"
@@ -479,15 +487,28 @@ export function RecordingControls() {
               }
               aria-pressed={microphoneOn}
               title={
-                microphoneOn
+                noSound
+                  ? `No sound from ${activeMicrophoneLabel}. Check that it is not muted, or choose another microphone.`
+                  : microphoneOn
                   ? `Mute ${activeMicrophoneLabel} · ${narrationLanguage} transcript`
                   : `Unmute ${microphoneSettings?.selectedDeviceLabel ?? "System default"} · ${narrationLanguage} transcript`
               }
               onClick={() => void toggleMicrophone()}
             >
               <MicrophoneIcon off={!microphoneOn} />
-              <span>{microphoneLabel}</span>
+              <span>{noSound ? "No sound" : microphoneLabel}</span>
+              {microphoneOn && micLevel.state !== "no-data" && (
+                <span className="recording-microphone-meter" aria-hidden="true">
+                  <span
+                    className="recording-microphone-meter-fill"
+                    style={{ transform: `scaleX(${micLevel.level})` }}
+                  />
+                </span>
+              )}
             </button>
+            <span className="recording-visually-hidden" role="status" aria-live="polite">
+              {noSound ? "No sound from the microphone" : ""}
+            </span>
             <button
               className="recording-microphone-menu-toggle"
               disabled={lifecycleBusy || microphoneBusy}
