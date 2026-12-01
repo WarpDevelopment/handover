@@ -103,9 +103,24 @@ function startLevelTap(id, mediaStream) {
       stopLevelTap();
       return;
     }
+    let reportedNotRunning = false;
     levelTimer = setInterval(() => {
       try {
-        if (captureId !== id || ctx.state !== "running") return;
+        if (captureId !== id) return;
+        if (ctx.state !== "running") {
+          // Tell main once; it resets the meter when readings stop.
+          if (!reportedNotRunning) {
+            reportedNotRunning = true;
+            ipcRenderer.send(
+              "audio:level-unavailable",
+              id,
+              "context left running",
+              ctx.state,
+            );
+          }
+          return;
+        }
+        reportedNotRunning = false;
         analyser.getFloatTimeDomainData(data);
         let peak = 0;
         let sum = 0;

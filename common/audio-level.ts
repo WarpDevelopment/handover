@@ -105,6 +105,17 @@ export class LevelDetector {
     return this.lastState;
   }
 
+  /**
+   * Readings stopped arriving (the tap's context left `running`, say): forget
+   * the level and the dead clock so the UI shows nothing rather than a stale
+   * level or "No sound". The gap is not counted as dead time.
+   */
+  markNoData(): void {
+    this.belowSince = null;
+    this.lastAt = null;
+    this.lastState = "no-data";
+  }
+
   get state(): MicrophoneLevelState {
     return this.seen ? this.lastState : "no-data";
   }
@@ -112,6 +123,32 @@ export class LevelDetector {
   /** Seconds spent in `dead` so far, for the log line. */
   get deadSeconds(): number {
     return Math.round(this.deadMs / 100) / 10;
+  }
+}
+
+/** No reading for this long means the tap has stopped delivering. */
+export const STALE_AFTER_MS = 1000;
+
+/**
+ * Notices a gap in readings. `check` returns true once per gap (so the caller
+ * sends `no-data` once); the next `reading` re-arms it. Silent before the first
+ * reading: that is `no-data` already.
+ */
+export class LevelWatchdog {
+  private last: number | null = null;
+  private stale = false;
+  constructor(private readonly staleAfterMs = STALE_AFTER_MS) {}
+
+  reading(nowMs: number): void {
+    this.last = nowMs;
+    this.stale = false;
+  }
+
+  check(nowMs: number): boolean {
+    if (this.last === null || this.stale) return false;
+    if (nowMs - this.last < this.staleAfterMs) return false;
+    this.stale = true;
+    return true;
   }
 }
 

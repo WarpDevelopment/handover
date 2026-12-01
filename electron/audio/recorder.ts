@@ -16,6 +16,7 @@ import {
 import {
   formatDb,
   LevelDetector,
+  LevelWatchdog,
   meterFraction,
   SegmentLevelStats,
   Throttle,
@@ -84,6 +85,8 @@ interface PendingSegment {
   throttle: Throttle;
   tap: string;
   lastLevelState: MicrophoneLevelState;
+  watchdog: LevelWatchdog;
+  watchdogTimer: NodeJS.Timeout | null;
 }
 
 interface StoredPreferences {
@@ -378,6 +381,8 @@ export class AudioRecorder {
       throttle: new Throttle(90),
       tap: "not started",
       lastLevelState: "no-data",
+      watchdog: new LevelWatchdog(),
+      watchdogTimer: null,
     };
     stream.once("error", (error) => {
       active.failed = true;
@@ -456,6 +461,8 @@ export class AudioRecorder {
 
     await closeStream(active.stream);
     this.active = null;
+    if (active.watchdogTimer) clearInterval(active.watchdogTimer);
+    active.watchdogTimer = null;
     this.onLevel({ level: 0, state: "no-data" });
     const levels = active.stats.summary();
     log.info(
@@ -595,6 +602,17 @@ export class AudioRecorder {
       const active = this.ownedSegment(event, id);
       if (!active || typeof peak !== "number" || typeof rms !== "number") return;
       const now = Date.now();
+      active.watchdog.reading(now);
+      if (!active.watchdogTimer) {
+        // Readings that stop (the tap's context left `running`) must not leave
+        // a stale level or "No sound" on the bar: reset it to no-data.
+        active.watchdogTimer = setInterval(() => {
+          if (this.active !== active || !active.watchdog.check(Date.now())) return;
+          active.detector.markNoData();
+          active.lastLevelState = "no-data";
+          this.onLevel({ level: 0, state: "no-data" });
+        }, 250);
+      }
       active.stats.add(peak, rms);
       const state = active.detector.update(now, peak);
       const changed = state !== active.lastLevelState;

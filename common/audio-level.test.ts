@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   FLOOR_DB,
   LevelDetector,
+  LevelWatchdog,
   SegmentLevelStats,
   Throttle,
   formatDb,
@@ -86,6 +87,32 @@ test("throttle lets 10 per second through", () => {
   assert.equal(passed, 10);
   th.reset();
   assert.equal(th.allow(5), true);
+});
+
+test("watchdog fires once when no reading arrives for 1 s, and re-arms on a reading", () => {
+  const w = new LevelWatchdog();
+  assert.equal(w.check(5000), false, "nothing to be stale before the first reading");
+  w.reading(0);
+  assert.equal(w.check(900), false);
+  assert.equal(w.check(1000), true);
+  assert.equal(w.check(1500), false, "only once per gap");
+  w.reading(2000);
+  assert.equal(w.check(2500), false);
+  assert.equal(w.check(3000), true);
+});
+
+test("a stale gap resets the detector to no-data and stops the dead timer", () => {
+  const d = new LevelDetector();
+  for (let t = 0; t <= 3000; t += 100) d.update(t, 0);
+  assert.equal(d.state, "dead");
+  d.markNoData();
+  assert.equal(d.state, "no-data");
+  const deadBefore = d.deadSeconds;
+  // The gap is not counted as dead time, and the 3 s clock starts again.
+  assert.equal(d.update(10_000, 0), "quiet");
+  assert.equal(d.update(12_900, 0), "quiet");
+  assert.equal(d.update(13_000, 0), "dead");
+  assert.equal(d.deadSeconds, deadBefore);
 });
 
 test("formatDb", () => {
