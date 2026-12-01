@@ -5,6 +5,7 @@
 // mirror electron/audio/recorder.ts.
 const { ipcRenderer } = require("electron");
 const { readFile } = require("node:fs/promises");
+const { createSendQueue, watchTrackMute } = require("./capture-helpers.cjs");
 
 /** @type {MediaRecorder | null} */
 let recorder = null;
@@ -16,7 +17,7 @@ let requestedStopEpoch = 0;
 // Serialises chunk sends so the final blob (dispatched just before `stop`) is
 // fully forwarded before we tell main the recording stopped — otherwise the last
 // cluster is lost and the webm ends prematurely.
-let sendChain = Promise.resolve();
+let sendQueue = createSendQueue(() => undefined);
 
 function microphoneConstraints(deviceId) {
   return {
@@ -178,7 +179,10 @@ ipcRenderer.on("audio:start", async (_event, opts) => {
   try {
     captureId = id;
     requestedStopEpoch = 0;
-    sendChain = Promise.resolve();
+    sendQueue = createSendQueue((error) => {
+      const detail = serializeError(error);
+      ipcRenderer.send("audio:chunk-error", id, detail.message, detail.name);
+    });
     // A plain microphone request. Echo cancellation / noise suppression keep the
     // narration clean for the transcriber without us touching the samples.
     const nextStream = await navigator.mediaDevices.getUserMedia({
@@ -197,6 +201,10 @@ ipcRenderer.on("audio:start", async (_event, opts) => {
           ipcRenderer.send("audio:error", id, "The microphone disconnected.");
         }
       }, { once: true });
+      // A track the system mutes keeps delivering silence: tell main at once.
+      watchTrackMute(track, (muted) => {
+        if (captureId === id) ipcRenderer.send("audio:track-mute", id, muted);
+      });
     }
 
     const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
@@ -208,7 +216,7 @@ ipcRenderer.on("audio:start", async (_event, opts) => {
       if (!e.data || e.data.size === 0) return;
       const segmentId = id;
       // Preserve order and completion; Uint8Array survives IPC structured clone.
-      sendChain = sendChain.then(async () => {
+      sendQueue.push(async () => {
         const buf = await e.data.arrayBuffer();
         ipcRenderer.send("audio:chunk", segmentId, new Uint8Array(buf));
       });
@@ -224,7 +232,7 @@ ipcRenderer.on("audio:start", async (_event, opts) => {
     };
     recorder.onstop = () => {
       // Wait for every queued chunk (including the final one) to be sent.
-      sendChain.then(() => {
+      sendQueue.whenIdle().then(() => {
         const stopEpoch = requestedStopEpoch || epochNow();
         cleanup();
         ipcRenderer.send("audio:stopped", id, stopEpoch);

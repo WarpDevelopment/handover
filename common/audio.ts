@@ -32,6 +32,11 @@ export interface AudioManifestV2 {
   /** Source language selected before recording. Absent in older v2 manifests. */
   narrationLanguage?: NarrationLanguage;
   segments: AudioSegment[];
+  /**
+   * The microphone was switched on during the session but no usable segment
+   * was saved (`segments` is empty). Absent otherwise.
+   */
+  attempted?: boolean;
 }
 
 /** Metadata written by recordings created before live microphone toggling existed. */
@@ -80,6 +85,21 @@ export function readAudioSources(value: unknown): AudioSource[] {
     });
   }
   return normalized;
+}
+
+/**
+ * True when the metadata lists audio to transcribe. A legacy file is one
+ * recording; a manifest needs at least one segment (the attempted-but-empty
+ * marker has none). Does not validate the segments: the transcriber does.
+ */
+export function hasAudioSegments(value: unknown): boolean {
+  if (isAudioManifestV2(value)) return value.segments.length > 0;
+  return !!value && typeof value === "object";
+}
+
+/** True for the marker a session leaves when Narrate was on and nothing was saved. */
+export function isAttemptedEmptyNarration(value: unknown): boolean {
+  return isAudioManifestV2(value) && value.segments.length === 0 && value.attempted === true;
 }
 
 /** Read the session's transcription language, preserving English for older recordings. */

@@ -155,6 +155,39 @@ test("preferred narration language is reused by optionless recording starts", as
   });
 });
 
+// Item 8 (row 12): an audio.json write failure is in the stop result, not only the log.
+test("item 8: a failed narration save is reported by stop and in the last finish", async () => {
+  await withSessionsRoot(async () => {
+    const audio = new FakeAudioRecorder();
+    audio.finish = async () => {
+      throw new Error("ENOSPC: no space left on device");
+    };
+    const controller = new RecorderController({
+      resolveConfig: () => ({ ...FULL_CAPTURE, video: false }),
+      buildCollectors: () => [],
+      createAudioRecorder: () => audio,
+      deleteSession: async () => undefined,
+    });
+    const started = await controller.start({ narration: true });
+    assert.equal(started.ok, true);
+
+    const stopped = await controller.stop();
+    assert.equal(stopped.ok, false);
+    assert.equal(stopped.sessionId, started.sessionId);
+    assert.equal(
+      stopped.error,
+      "Recording stopped, but the narration could not be saved: ENOSPC: no space left on device",
+    );
+    assert.equal(controller.status().state, "idle");
+    assert.deepEqual(controller.status().lastFinish, {
+      sessionId: started.sessionId,
+      outcome: "saved",
+      warning: "Recording stopped, but the narration could not be saved: ENOSPC: no space left on device",
+    });
+    await controller.whenProcessed();
+  });
+});
+
 test("discard removes the active session and skips post-processing", async () => {
   await withSessionsRoot(async (root) => {
     const audio = new FakeAudioRecorder();

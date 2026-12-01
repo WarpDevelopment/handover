@@ -1,7 +1,11 @@
 import { access, lstat, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
-import { readAudioNarrationLanguage } from "../common/audio";
+import {
+  hasAudioSegments,
+  isAttemptedEmptyNarration,
+  readAudioNarrationLanguage,
+} from "../common/audio";
 import type { SessionSummary } from "../common/ipc";
 import {
   NARRATION_FILE,
@@ -54,10 +58,16 @@ async function loadNarration(
   }
 }
 
-async function loadAudioLanguage(dir: string): Promise<NarrationLanguage | null> {
+async function loadAudio(
+  dir: string,
+): Promise<{ language: NarrationLanguage; hasSegments: boolean; attempted: boolean } | null> {
   try {
     const raw = JSON.parse(await readFile(path.join(dir, "audio.json"), "utf8")) as unknown;
-    return readAudioNarrationLanguage(raw);
+    return {
+      language: readAudioNarrationLanguage(raw),
+      hasSegments: hasAudioSegments(raw),
+      attempted: isAttemptedEmptyNarration(raw),
+    };
   } catch {
     return null;
   }
@@ -131,11 +141,11 @@ async function summarize(root: string, name: string): Promise<SessionSummary | n
   }
   if (!meta?.id) return null;
 
-  const [processed, reviewed, hasVideo, narrationLanguage, narration, sizeBytes] = await Promise.all([
+  const [processed, reviewed, hasVideo, audio, narration, sizeBytes] = await Promise.all([
       exists(path.join(dir, "bundle.json")),
       isReviewed(dir),
       exists(path.join(dir, "video.json")),
-      loadAudioLanguage(dir),
+      loadAudio(dir),
       loadNarration(dir),
       sessionDirectorySize(dir).catch((error) => {
         log.warn(
@@ -155,8 +165,9 @@ async function summarize(root: string, name: string): Promise<SessionSummary | n
     processed,
     reviewed,
     hasVideo,
-    hasAudio: narrationLanguage !== null,
-    narrationLanguage,
+    hasAudio: audio?.hasSegments ?? false,
+    narrationAttempted: audio?.attempted ?? false,
+    narrationLanguage: audio?.language ?? null,
     hasNarration: narration !== null,
     narrationSegmentCount: narration?.segmentCount ?? null,
     narrationUpdatedAt: narration?.updatedAt ?? null,

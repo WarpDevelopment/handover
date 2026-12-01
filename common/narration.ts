@@ -1,3 +1,5 @@
+import { DEAD_PEAK_DB } from "./audio-level";
+
 export const NARRATION_LANGUAGES = [
   { code: "af", label: "Afrikaans" },
   { code: "sq", label: "Albanian" },
@@ -160,21 +162,38 @@ export interface NarrationTranscript {
   quality?: NarrationQuality;
 }
 
+/**
+ * True when the decoded audio never rose above the level tap's dead line: the
+ * stream was live but carried only silence (muted endpoint, wrong input, driver).
+ * Decided from the decoded samples, never from the tap. Needs the quality
+ * object, so transcripts written before it existed are never called silent.
+ */
+export function isSilentRecording(quality: NarrationQuality | null | undefined): boolean {
+  if (!quality) return false;
+  return quality.peakDb === null || quality.peakDb < DEAD_PEAK_DB;
+}
+
 /** The Library's one-line voice narration status. */
 export function narrationResultLabel(info: {
   hasNarration: boolean;
   hasAudio: boolean;
   segmentCount: number | null;
   quality?: NarrationQuality | null;
+  /** Narrate was on during the recording but no usable audio was saved. */
+  narrationAttempted?: boolean;
 }): string {
   if (info.hasNarration) {
     const count = info.segmentCount ?? 0;
     if (count > 0) return `transcribed (${count} segments)`;
+    // Checked first: Whisper can invent text over pure silence, which the gate
+    // then drops and would otherwise read as "too quiet".
+    if (isSilentRecording(info.quality)) return "Voice was on but only silence was recorded";
     return (info.quality?.droppedQuietChunks ?? 0) > 0
       ? "The recording is too quiet to transcribe"
       : "No speech found in the recording";
   }
-  return info.hasAudio ? "recorded, not transcribed yet" : "none";
+  if (info.hasAudio) return "recorded, not transcribed yet";
+  return info.narrationAttempted ? "Voice was on but nothing was recorded" : "none";
 }
 
 /** Filename of the transcript within a session folder. */

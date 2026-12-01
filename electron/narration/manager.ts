@@ -3,6 +3,7 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
+  hasAudioSegments,
   readAudioNarrationLanguage,
   readAudioSources,
   type AudioSource,
@@ -48,6 +49,20 @@ function readTranscript(file: string): NarrationTranscript | null {
       : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * True when `audio.json` lists audio. The marker left when Narrate was on and
+ * nothing was saved lists none. An unreadable file counts as audio so that
+ * transcription reports the real error, as before.
+ */
+function hasAudioToTranscribe(file: string): boolean {
+  if (!existsSync(file)) return false;
+  try {
+    return hasAudioSegments(readJson<unknown>(file));
+  } catch {
+    return true;
   }
 }
 
@@ -129,7 +144,7 @@ export class NarrationManager {
     signal?.throwIfAborted();
     if (!isValidSessionId(sessionId)) return { ok: false, error: "Unknown session." };
     const dir = sessionDir(sessionId);
-    const hasAudio = existsSync(path.join(dir, "audio.json"));
+    const hasAudio = hasAudioToTranscribe(path.join(dir, "audio.json"));
     const hasTranscript = readTranscript(path.join(dir, NARRATION_FILE)) != null;
     if (!shouldTranscribeBeforeAnalyze(hasAudio, hasTranscript)) {
       return hasTranscript ? { ok: true, outcome: "already-transcribed" } : { ok: true };

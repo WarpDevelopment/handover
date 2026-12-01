@@ -42,6 +42,11 @@ function copyStaticAssets(): void {
     path.join(rootDir, "electron", "audio", "capture-preload.cjs"),
     path.join(out, "audio", "capture-preload.cjs"),
   );
+  // Required by the narration capture preload at runtime.
+  copyFileSync(
+    path.join(rootDir, "electron", "audio", "capture-helpers.cjs"),
+    path.join(out, "audio", "capture-helpers.cjs"),
+  );
 }
 
 export default defineConfig({

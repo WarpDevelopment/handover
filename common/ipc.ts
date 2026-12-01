@@ -42,6 +42,8 @@ export interface SessionSummary {
   hasVideo: boolean;
   /** True when the user opted into narration and usable audio was saved. */
   hasAudio: boolean;
+  /** Narrate was on during the recording, but no usable audio was saved. */
+  narrationAttempted: boolean;
   /** Selected source language for saved audio, or null when no audio exists. */
   narrationLanguage: NarrationLanguage | null;
   /** True once transcription completed, including recordings with no detected speech. */
@@ -92,6 +94,8 @@ export interface RecorderStatus {
   lastFinish: {
     sessionId: string;
     outcome: "saved" | "discarded";
+    /** Saved, but part of it failed (for example the narration could not be written). */
+    warning?: string;
   } | null;
   /** Set after a recording stops; drives the "Analyze" affordance. */
   lastSession: LastSession | null;

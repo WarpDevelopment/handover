@@ -292,6 +292,7 @@ function SessionDetail({
             hasAudio: summary.hasAudio,
             segmentCount: summary.narrationSegmentCount,
             quality: summary.narrationQuality,
+            narrationAttempted: summary.narrationAttempted,
           })}
         </dd>
       </dl>

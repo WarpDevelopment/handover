@@ -856,11 +856,16 @@ export class RecorderController {
       this.video = null;
     }
 
+    // A narration that could not be saved is reported in the stop result, not
+    // only the log: the recording is kept, but its voice is lost.
+    let audioError: string | null = null;
     if (this.audio) {
       try {
         await this.audio.finish(videoStartEpoch);
       } catch (error) {
-        log.warn("microphone finalization failed:", error instanceof Error ? error.message : error);
+        const message = error instanceof Error ? error.message : String(error);
+        audioError = `Recording stopped, but the narration could not be saved: ${message}`;
+        log.warn("microphone finalization failed:", message);
       }
       this.audio = null;
     }
@@ -916,17 +921,26 @@ export class RecorderController {
     this.store = null;
     this.lastCompleted = { id: store.meta.id, dir: store.dir };
     this.lastProcessed = false;
-    this.lastFinish = { sessionId: store.meta.id, outcome: "saved" };
+    this.lastFinish = audioError
+      ? { sessionId: store.meta.id, outcome: "saved", warning: audioError }
+      : { sessionId: store.meta.id, outcome: "saved" };
     this.transition = "none";
     log.info("Recording stopped:", store.meta.id, `(${store.eventCount} events)`);
     this.emit();
     // Frames + correlation run in the background so the UI returns promptly.
     this.schedulePostProcess(store.dir);
-    if (finalizeError) {
+    if (finalizeError || audioError) {
       return {
         ok: false,
         sessionId: store.meta.id,
-        error: `Recording stopped, but finalizing its files failed: ${finalizeError}`,
+        error: [
+          finalizeError
+            ? `Recording stopped, but finalizing its files failed: ${finalizeError}`
+            : null,
+          audioError,
+        ]
+          .filter(Boolean)
+          .join(" "),
       };
     }
     return { ok: true, sessionId: store.meta.id, sessionDir: store.dir };
