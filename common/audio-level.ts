@@ -16,11 +16,48 @@ export const LEVEL_EMIT_INTERVAL_MS = 100;
 
 export type MicrophoneLevelState = "no-data" | "sound" | "quiet" | "dead";
 
+/** Why the settings test meter stopped on its own (not because the panel asked). */
+export type MeterStopReason = "timeout" | "error" | "interrupted";
+
 /** What main broadcasts on `microphone:level`. */
 export interface MicrophoneLevelUpdate {
   /** 0..1, ready to draw. */
   level: number;
-  state: MicrophoneLevelState;
+  /**
+   * `stopped` is only sent for the settings test meter, when main ended it
+   * (open error, 60 s limit, permission check): the panel can then say so and
+   * offer to run it again instead of looking like it is still listening.
+   */
+  state: MicrophoneLevelState | "stopped";
+  stopReason?: MeterStopReason;
+  /** Error text for `stopReason: "error"`. */
+  message?: string;
+}
+
+/** The note beside the settings test meter, and whether to offer "Test again". */
+export function meterRowNote(update: MicrophoneLevelUpdate): {
+  text: string;
+  canRetry: boolean;
+} {
+  switch (update.state) {
+    case "stopped":
+      if (update.stopReason === "timeout") {
+        return { text: "Test stopped after 60 seconds", canRetry: true };
+      }
+      if (update.stopReason === "error") {
+        return {
+          text: update.message ? `Test failed: ${update.message}` : "Test failed",
+          canRetry: true,
+        };
+      }
+      return { text: "Test stopped", canRetry: true };
+    case "dead":
+      return { text: "No sound", canRetry: false };
+    case "no-data":
+      return { text: "Speak to test", canRetry: false };
+    default:
+      return { text: "", canRetry: false };
+  }
 }
 
 /** Linear amplitude (0..1) to dBFS, floored so silence is finite. */

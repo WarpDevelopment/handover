@@ -12,6 +12,7 @@ function harness(segmentActive = false) {
   const timers = new Map<number, { cb: () => void; ms: number }>();
   let nextTimer = 1;
   let stopped = 0;
+  const reasons: { reason: string; message?: string }[] = [];
   const state = { segmentActive };
   const meter = new TestMeterController({
     segmentActive: () => state.segmentActive,
@@ -22,11 +23,12 @@ function harness(segmentActive = false) {
       return handle;
     },
     clearTimer: (handle) => timers.delete(handle as number),
-    onStopped: () => {
+    onStopped: (reason, message) => {
       stopped++;
+      reasons.push({ reason, message });
     },
   });
-  return { meter, sent, timers, state, stopped: () => stopped };
+  return { meter, sent, timers, state, stopped: () => stopped, reasons };
 }
 
 test("start asks the capture window to open the device", () => {
@@ -82,4 +84,20 @@ test("the meter stops itself after 60 seconds", () => {
   timer.cb();
   assert.deepEqual(h.sent.at(-1), { type: "stop" });
   assert.equal(h.meter.isRunning, false);
+  assert.deepEqual(h.reasons, [{ reason: "timeout", message: undefined }]);
+});
+
+test("stop reports why: requested by default, or the reason and message given", () => {
+  const h = harness();
+  h.meter.start("a");
+  h.meter.stop();
+  h.meter.start("a");
+  h.meter.stop("error", "Permission denied");
+  h.meter.start("a");
+  h.meter.stop("interrupted");
+  assert.deepEqual(h.reasons, [
+    { reason: "requested", message: undefined },
+    { reason: "error", message: "Permission denied" },
+    { reason: "interrupted", message: undefined },
+  ]);
 });

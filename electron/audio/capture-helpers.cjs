@@ -41,4 +41,39 @@ function watchTrackMute(track, onChange) {
   track.addEventListener("unmute", () => onChange(false));
 }
 
-module.exports = { createSendQueue, watchTrackMute };
+/**
+ * Opens a stream for the settings test meter and drops the answer when it is
+ * out of date: the user may have switched devices (or closed the panel) while
+ * getUserMedia was pending. A stale stream is released and never becomes the
+ * meter; a stale rejection is not reported, so it cannot stop the meter that
+ * now runs on another device.
+ * @template S
+ * @param {{
+ *   open: () => Promise<S>,
+ *   isCurrent: () => boolean,
+ *   onReady: (stream: S) => void,
+ *   onError: (error: unknown) => void,
+ * }} options
+ */
+async function openGuarded({ open, isCurrent, onReady, onError }) {
+  /** @type {any} */
+  let stream = null;
+  try {
+    stream = await open();
+    if (!isCurrent()) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    onReady(stream);
+  } catch (error) {
+    if (!isCurrent()) {
+      if (stream) {
+        for (const track of stream.getTracks()) track.stop();
+      }
+      return;
+    }
+    onError(error);
+  }
+}
+
+module.exports = { createSendQueue, watchTrackMute, openGuarded };

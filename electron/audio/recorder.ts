@@ -188,7 +188,17 @@ export class AudioRecorder {
     },
     setTimer: (callback, ms) => setTimeout(callback, ms),
     clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
-    onStopped: () => this.onLevel({ level: 0, state: "no-data" }),
+    onStopped: (reason, message) =>
+      this.onLevel(
+        reason === "requested"
+          ? { level: 0, state: "no-data" }
+          : {
+              level: 0,
+              state: "stopped",
+              stopReason: reason,
+              ...(message ? { message } : {}),
+            },
+      ),
   });
 
   constructor(
@@ -487,7 +497,7 @@ export class AudioRecorder {
     }
     if (this.active) throw new Error("Microphone capture is already active.");
     // A recording takes the device: release the settings test meter first.
-    this.testMeter.stop();
+    this.testMeter.stop("interrupted");
 
     const number = ++this.sequence;
     const id = `segment-${String(number).padStart(4, "0")}`;
@@ -833,9 +843,9 @@ export class AudioRecorder {
     error: unknown,
     errorName: unknown,
   ) => {
-    if (!this.ownsWindow(event)) return;
+    if (!this.ownsWindow(event) || !this.testMeter.isRunning) return;
     log.warn("microphone test meter failed:", String(error), `(${String(errorName)})`);
-    this.testMeter.stop();
+    this.testMeter.stop("error", typeof error === "string" ? error : undefined);
   };
 
   private readonly onLevelUnavailable = (
@@ -1000,7 +1010,7 @@ export class AudioRecorder {
     if (!this.win || this.win.isDestroyed()) {
       return { ok: false, error: SERVICE_UNAVAILABLE };
     }
-    this.testMeter.stop();
+    this.testMeter.stop("interrupted");
     const requestId = randomUUID();
     const outcome = new Promise<ProbeOutcome>((resolve) => {
       const timeout = setTimeout(() => {

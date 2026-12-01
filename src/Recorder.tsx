@@ -16,6 +16,7 @@ import {
   narrationLanguageLabel,
   type NarrationLanguage,
 } from "../common/narration";
+import { meterRowNote } from "../common/audio-level";
 import { formatMs } from "./format";
 import { RecordingPrivacyWarning } from "./RecordingPrivacyWarning";
 import { TestBanner } from "./TestBanner";
@@ -298,16 +299,30 @@ export function Recorder() {
     !transitioning &&
     microphoneSettings?.permission === "granted";
   const meterDeviceId = microphoneSettings?.selectedDeviceId ?? "";
+  // Start (or restart, from "Test again"). A refusal is shown like any stop.
+  const startMeter = useCallback(async () => {
+    setMicLevel({ level: 0, state: "no-data" });
+    const result = await window.handover.startMicrophoneMeter();
+    if (!result.ok) {
+      setMicLevel({
+        level: 0,
+        state: "stopped",
+        stopReason: "error",
+        message: result.error,
+      });
+    }
+  }, []);
+  const meterNote = meterRowNote(micLevel);
   useEffect(() => {
     if (!meterWanted) return;
     const off = window.handover.onMicrophoneLevel(setMicLevel);
-    void window.handover.startMicrophoneMeter();
+    void startMeter();
     return () => {
       off();
       void window.handover.stopMicrophoneMeter();
       setMicLevel({ level: 0, state: "no-data" });
     };
-  }, [meterWanted, meterDeviceId]);
+  }, [meterWanted, meterDeviceId, startMeter]);
 
   const selectMicrophone = useCallback(async (deviceId: string) => {
     setMicrophonePending(true);
@@ -546,12 +561,17 @@ export function Recorder() {
                     />
                   </div>
                   <span className="narrate-meter-note" role="status" aria-live="polite">
-                    {micLevel.state === "dead"
-                      ? "No sound"
-                      : micLevel.state === "no-data"
-                        ? "Speak to test"
-                        : ""}
+                    {meterNote.text}
                   </span>
+                  {meterNote.canRetry && (
+                    <button
+                      type="button"
+                      className="narrate-meter-retry"
+                      onClick={() => void startMeter()}
+                    >
+                      Test again
+                    </button>
+                  )}
                 </div>
               </div>
             )}

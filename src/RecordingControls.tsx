@@ -497,7 +497,9 @@ export function RecordingControls() {
             >
               <MicrophoneIcon off={!microphoneOn} />
               <span>{noSound ? "No sound" : microphoneLabel}</span>
-              {microphoneOn && micLevel.state !== "no-data" && (
+              {microphoneOn &&
+                micLevel.state !== "no-data" &&
+                micLevel.state !== "stopped" && (
                 <span className="recording-microphone-meter" aria-hidden="true">
                   <span
                     className="recording-microphone-meter-fill"

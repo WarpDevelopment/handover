@@ -15,6 +15,9 @@ export type TestMeterMessage =
   | { type: "start"; deviceId: string }
   | { type: "stop" };
 
+/** `requested`: the panel (or a device change) asked. The rest ended it from main. */
+export type TestMeterStopReason = "requested" | "timeout" | "error" | "interrupted";
+
 export type TestMeterStart = { ok: true } | { ok: false; error: string };
 
 export interface TestMeterDeps {
@@ -22,8 +25,8 @@ export interface TestMeterDeps {
   send(message: TestMeterMessage): void;
   setTimer(callback: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
-  /** Called after every stop, including the automatic one. */
-  onStopped?(): void;
+  /** Called after every stop, including the automatic one, with the reason. */
+  onStopped?(reason: TestMeterStopReason, message?: string): void;
   maxMs?: number;
 }
 
@@ -48,13 +51,13 @@ export class TestMeterController {
     this.running = true;
     this.deps.send({ type: "start", deviceId });
     this.timer = this.deps.setTimer(
-      () => this.stop(),
+      () => this.stop("timeout"),
       this.deps.maxMs ?? TEST_METER_MAX_MS,
     );
     return { ok: true };
   }
 
-  stop(): void {
+  stop(reason: TestMeterStopReason = "requested", message?: string): void {
     if (this.timer !== null) {
       this.deps.clearTimer(this.timer);
       this.timer = null;
@@ -62,6 +65,6 @@ export class TestMeterController {
     if (!this.running) return;
     this.running = false;
     this.deps.send({ type: "stop" });
-    this.deps.onStopped?.();
+    this.deps.onStopped?.(reason, message);
   }
 }

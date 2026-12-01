@@ -5,7 +5,7 @@
 // mirror electron/audio/recorder.ts.
 const { ipcRenderer } = require("electron");
 const { readFile } = require("node:fs/promises");
-const { createSendQueue, watchTrackMute } = require("./capture-helpers.cjs");
+const { createSendQueue, watchTrackMute, openGuarded } = require("./capture-helpers.cjs");
 
 /** @type {MediaRecorder | null} */
 let recorder = null;
@@ -188,17 +188,26 @@ ipcRenderer.on("audio:meter-start", async (_event, opts) => {
   const token = meterToken;
   const { deviceId } = opts || {};
   if (recorder && recorder.state !== "inactive") return;
-  let nextStream = null;
+  await openGuarded({
+    open: () =>
+      navigator.mediaDevices.getUserMedia({
+        audio: microphoneConstraints(deviceId),
+        video: false,
+      }),
+    // A late answer for a device the user already left is dropped, not reported.
+    isCurrent: () => token === meterToken,
+    onReady: (nextStream) => startMeterAnalyser(token, nextStream),
+    onError: (error) => {
+      stopMeter();
+      const detail = serializeError(error);
+      ipcRenderer.send("audio:meter-error", detail.message, detail.name);
+    },
+  });
+});
+
+function startMeterAnalyser(token, nextStream) {
+  meterStream = nextStream;
   try {
-    nextStream = await navigator.mediaDevices.getUserMedia({
-      audio: microphoneConstraints(deviceId),
-      video: false,
-    });
-    if (token !== meterToken) {
-      for (const track of nextStream.getTracks()) track.stop();
-      return;
-    }
-    meterStream = nextStream;
     const AudioContextClass = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AudioContextClass) throw new Error("AudioContext is unavailable.");
     const ctx = new AudioContextClass();
@@ -225,14 +234,12 @@ ipcRenderer.on("audio:meter-start", async (_event, opts) => {
       }
     }, 100);
   } catch (error) {
-    if (nextStream && token !== meterToken) {
-      for (const track of nextStream.getTracks()) track.stop();
-    }
-    if (token === meterToken) stopMeter();
+    // Called synchronously after the currency check, so this meter is current.
+    stopMeter();
     const detail = serializeError(error);
     ipcRenderer.send("audio:meter-error", detail.message, detail.name);
   }
-});
+}
 
 function cleanup() {
   stopLevelTap();

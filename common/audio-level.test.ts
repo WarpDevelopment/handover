@@ -9,6 +9,7 @@ import {
   Throttle,
   formatDb,
   meterFraction,
+  meterRowNote,
   toDb,
 } from "./audio-level";
 
@@ -113,6 +114,30 @@ test("a stale gap resets the detector to no-data and stops the dead timer", () =
   assert.equal(d.update(12_900, 0), "quiet");
   assert.equal(d.update(13_000, 0), "dead");
   assert.equal(d.deadSeconds, deadBefore);
+});
+
+test("meterRowNote says what the settings meter is doing and offers a retry when it stopped", () => {
+  const live = (state: "no-data" | "sound" | "quiet" | "dead") => ({ level: 0, state });
+  assert.deepEqual(meterRowNote(live("no-data")), { text: "Speak to test", canRetry: false });
+  assert.deepEqual(meterRowNote(live("sound")), { text: "", canRetry: false });
+  assert.deepEqual(meterRowNote(live("quiet")), { text: "", canRetry: false });
+  assert.deepEqual(meterRowNote(live("dead")), { text: "No sound", canRetry: false });
+  assert.deepEqual(
+    meterRowNote({ level: 0, state: "stopped", stopReason: "timeout" }),
+    { text: "Test stopped after 60 seconds", canRetry: true },
+  );
+  assert.deepEqual(
+    meterRowNote({ level: 0, state: "stopped", stopReason: "error", message: "Permission denied" }),
+    { text: "Test failed: Permission denied", canRetry: true },
+  );
+  assert.deepEqual(
+    meterRowNote({ level: 0, state: "stopped", stopReason: "error" }),
+    { text: "Test failed", canRetry: true },
+  );
+  assert.deepEqual(
+    meterRowNote({ level: 0, state: "stopped", stopReason: "interrupted" }),
+    { text: "Test stopped", canRetry: true },
+  );
 });
 
 test("formatDb", () => {
