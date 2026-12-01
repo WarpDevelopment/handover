@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { NarrationStatus, SessionSummary } from "../common/ipc";
+import { narrationResultLabel } from "../common/narration";
 import { formatBytes, formatDur, formatWhen } from "./format";
 import { StepReview } from "./StepReview";
 
@@ -286,11 +287,12 @@ function SessionDetail({
         <dd>{summary.hasVideo ? "saved" : "none"}</dd>
         <dt>Voice narration</dt>
         <dd>
-          {summary.hasNarration
-            ? `transcribed (${summary.narrationSegmentCount ?? 0} segments)`
-            : summary.hasAudio
-              ? "recorded, not transcribed yet"
-              : "none"}
+          {narrationResultLabel({
+            hasNarration: summary.hasNarration,
+            hasAudio: summary.hasAudio,
+            segmentCount: summary.narrationSegmentCount,
+            quality: summary.narrationQuality,
+          })}
         </dd>
       </dl>
       {summary.hasAudio && !summary.hasNarration && (
