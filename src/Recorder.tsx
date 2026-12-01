@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import type {
   DoctorReport,
+  MicrophoneLevelUpdate,
   MicrophoneSettingsStatus,
   NarrationStatus,
   RecorderStatus,
@@ -15,6 +16,7 @@ import {
   narrationLanguageLabel,
   type NarrationLanguage,
 } from "../common/narration";
+import { meterRowNote } from "../common/audio-level";
 import { formatMs } from "./format";
 import { RecordingPrivacyWarning } from "./RecordingPrivacyWarning";
 import { TestBanner } from "./TestBanner";
@@ -58,6 +60,10 @@ export function Recorder() {
   const [showRecordingWarning, setShowRecordingWarning] = useState(false);
   const [warningStarting, setWarningStarting] = useState(false);
   const [showNarrationSettings, setShowNarrationSettings] = useState(false);
+  const [micLevel, setMicLevel] = useState<MicrophoneLevelUpdate>({
+    level: 0,
+    state: "no-data",
+  });
   const [narrationLanguage, setSelectedNarrationLanguage] =
     useState<NarrationLanguage>(DEFAULT_NARRATION_LANGUAGE);
   const [sensitive, setSensitive] = useState<SensitiveModelStatus | null>(null);
@@ -281,6 +287,42 @@ export function Recorder() {
     }
     setMicrophonePending(false);
   }, [microphoneSettings]);
+
+  // Test meter: a live level for the selected microphone while the settings
+  // panel is open and nothing is recording. The effect restarts on a device
+  // change and its cleanup stops the stream (closing the OS microphone
+  // indicator) when the panel closes, a recording starts or the window unmounts.
+  // It waits for microphone permission so opening the panel never prompts.
+  const meterWanted =
+    showNarrationSettings &&
+    !recording &&
+    !transitioning &&
+    microphoneSettings?.permission === "granted";
+  const meterDeviceId = microphoneSettings?.selectedDeviceId ?? "";
+  // Start (or restart, from "Test again"). A refusal is shown like any stop.
+  const startMeter = useCallback(async () => {
+    setMicLevel({ level: 0, state: "no-data" });
+    const result = await window.handover.startMicrophoneMeter();
+    if (!result.ok) {
+      setMicLevel({
+        level: 0,
+        state: "stopped",
+        stopReason: "error",
+        message: result.error,
+      });
+    }
+  }, []);
+  const meterNote = meterRowNote(micLevel);
+  useEffect(() => {
+    if (!meterWanted) return;
+    const off = window.handover.onMicrophoneLevel(setMicLevel);
+    void startMeter();
+    return () => {
+      off();
+      void window.handover.stopMicrophoneMeter();
+      setMicLevel({ level: 0, state: "no-data" });
+    };
+  }, [meterWanted, meterDeviceId, startMeter]);
 
   const selectMicrophone = useCallback(async (deviceId: string) => {
     setMicrophonePending(true);
@@ -508,6 +550,31 @@ export function Recorder() {
                 ▾
               </span>
             </div>
+            {meterWanted && (
+              <div className="narrate-meter-row">
+                <span className="narrate-meter-label">Level</span>
+                <div className="narrate-meter-body">
+                  <div className="narrate-meter" aria-hidden="true">
+                    <div
+                      className="narrate-meter-fill"
+                      style={{ transform: `scaleX(${micLevel.level})` }}
+                    />
+                  </div>
+                  <span className="narrate-meter-note" role="status" aria-live="polite">
+                    {meterNote.text}
+                  </span>
+                  {meterNote.canRetry && (
+                    <button
+                      type="button"
+                      className="narrate-meter-retry"
+                      onClick={() => void startMeter()}
+                    >
+                      Test again
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             <label htmlFor="recording-screen">Screen</label>
             <div className="narrate-select-wrap">
               <select

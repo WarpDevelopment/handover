@@ -22,6 +22,8 @@ import {
   toDb,
   type MicrophoneLevelState,
 } from "../../common/audio-level";
+import { IPC } from "../../common/ipc";
+import { TestMeterController } from "./test-meter";
 import type {
   MicrophoneLevelUpdate,
   MicrophonePermissionState,
@@ -167,6 +169,37 @@ export class AudioRecorder {
   private disableTask: Promise<AudioSegment | null> | null = null;
   private readonly segments: AudioSegment[] = [];
   private onCaptureEnded: (event: AudioCaptureEnded) => void = () => undefined;
+  private meterDetector = new LevelDetector();
+  private meterThrottle = new Throttle(90);
+  /** Settings-panel test meter: a level for the chosen device, no recording. */
+  private readonly testMeter = new TestMeterController({
+    segmentActive: () => this.active !== null,
+    send: (message) => {
+      if (!this.win || this.win.isDestroyed()) return;
+      if (message.type === "start") {
+        this.meterDetector = new LevelDetector();
+        this.meterThrottle.reset();
+        this.win.webContents.send("audio:meter-start", {
+          deviceId: message.deviceId,
+        });
+      } else {
+        this.win.webContents.send("audio:meter-stop");
+      }
+    },
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    onStopped: (reason, message) =>
+      this.onLevel(
+        reason === "requested"
+          ? { level: 0, state: "no-data" }
+          : {
+              level: 0,
+              state: "stopped",
+              stopReason: reason,
+              ...(message ? { message } : {}),
+            },
+      ),
+  });
 
   constructor(
     private readonly onSettingsChanged: (
@@ -233,6 +266,7 @@ export class AudioRecorder {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.testMeter.stop();
     for (const probe of this.probes.values()) {
       clearTimeout(probe.timeout);
       probe.resolve({ ok: false, error: "Handover is shutting down." });
@@ -251,6 +285,10 @@ export class AudioRecorder {
       ipcMain.removeListener("audio:level", this.onLevelReading);
       ipcMain.removeListener("audio:level-unavailable", this.onLevelUnavailable);
       ipcMain.removeListener("audio:level-state", this.onLevelState);
+      ipcMain.removeListener("audio:meter-level", this.onMeterLevel);
+      ipcMain.removeListener("audio:meter-error", this.onMeterError);
+      ipcMain.removeHandler(IPC.microphoneMeterStart);
+      ipcMain.removeHandler(IPC.microphoneMeterStop);
       this.ipcRegistered = false;
     }
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
@@ -458,6 +496,8 @@ export class AudioRecorder {
       throw new Error("The microphone service is unavailable.");
     }
     if (this.active) throw new Error("Microphone capture is already active.");
+    // A recording takes the device: release the settings test meter first.
+    this.testMeter.stop("interrupted");
 
     const number = ++this.sequence;
     const id = `segment-${String(number).padStart(4, "0")}`;
@@ -775,6 +815,39 @@ export class AudioRecorder {
     }
   };
 
+  private readonly onMeterLevel = (
+    event: IpcMainEvent,
+    peak: unknown,
+    rms: unknown,
+  ) => {
+    try {
+      if (
+        !this.ownsWindow(event) ||
+        !this.testMeter.isRunning ||
+        typeof peak !== "number" ||
+        typeof rms !== "number"
+      ) {
+        return;
+      }
+      const now = Date.now();
+      const state = this.meterDetector.update(now, peak);
+      if (!this.meterThrottle.allow(now)) return;
+      this.onLevel({ level: meterFraction(toDb(peak)), state });
+    } catch (error) {
+      log.warn("meter reading ignored:", errorMessage(error));
+    }
+  };
+
+  private readonly onMeterError = (
+    event: IpcMainEvent,
+    error: unknown,
+    errorName: unknown,
+  ) => {
+    if (!this.ownsWindow(event) || !this.testMeter.isRunning) return;
+    log.warn("microphone test meter failed:", String(error), `(${String(errorName)})`);
+    this.testMeter.stop("error", typeof error === "string" ? error : undefined);
+  };
+
   private readonly onLevelUnavailable = (
     event: IpcMainEvent,
     id: string,
@@ -937,6 +1010,7 @@ export class AudioRecorder {
     if (!this.win || this.win.isDestroyed()) {
       return { ok: false, error: SERVICE_UNAVAILABLE };
     }
+    this.testMeter.stop("interrupted");
     const requestId = randomUUID();
     const outcome = new Promise<ProbeOutcome>((resolve) => {
       const timeout = setTimeout(() => {
@@ -1044,6 +1118,21 @@ export class AudioRecorder {
     ipcMain.on("audio:level", this.onLevelReading);
     ipcMain.on("audio:level-unavailable", this.onLevelUnavailable);
     ipcMain.on("audio:level-state", this.onLevelState);
+    ipcMain.on("audio:meter-level", this.onMeterLevel);
+    ipcMain.on("audio:meter-error", this.onMeterError);
+    ipcMain.handle(
+      IPC.microphoneMeterStart,
+      (): { ok: boolean; error?: string } => {
+        if (this.disposed || !this.win || this.win.isDestroyed()) {
+          return { ok: false, error: SERVICE_UNAVAILABLE };
+        }
+        return this.testMeter.start(this.effectiveDeviceId());
+      },
+    );
+    ipcMain.handle(IPC.microphoneMeterStop, (): { ok: boolean } => {
+      this.testMeter.stop();
+      return { ok: true };
+    });
     this.ipcRegistered = true;
   }
 

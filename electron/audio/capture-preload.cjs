@@ -5,7 +5,7 @@
 // mirror electron/audio/recorder.ts.
 const { ipcRenderer } = require("electron");
 const { readFile } = require("node:fs/promises");
-const { createSendQueue, watchTrackMute } = require("./capture-helpers.cjs");
+const { createSendQueue, watchTrackMute, openGuarded } = require("./capture-helpers.cjs");
 
 /** @type {MediaRecorder | null} */
 let recorder = null;
@@ -153,6 +153,94 @@ function startLevelTap(id, mediaStream) {
   }
 }
 
+// Settings-panel test meter: a stream and an analyser, no MediaRecorder. Stopping
+// it stops every track, so the OS microphone indicator goes off.
+let meterToken = 0;
+let meterStream = null;
+let meterContext = null;
+let meterTimer = null;
+
+function stopMeter() {
+  meterToken++;
+  if (meterTimer) clearInterval(meterTimer);
+  meterTimer = null;
+  try {
+    if (meterStream) for (const track of meterStream.getTracks()) track.stop();
+  } catch {
+    // ignore
+  }
+  meterStream = null;
+  const ctx = meterContext;
+  meterContext = null;
+  if (ctx) {
+    try {
+      void ctx.close().catch(() => undefined);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+ipcRenderer.on("audio:meter-stop", () => stopMeter());
+
+ipcRenderer.on("audio:meter-start", async (_event, opts) => {
+  stopMeter();
+  const token = meterToken;
+  const { deviceId } = opts || {};
+  if (recorder && recorder.state !== "inactive") return;
+  await openGuarded({
+    open: () =>
+      navigator.mediaDevices.getUserMedia({
+        audio: microphoneConstraints(deviceId),
+        video: false,
+      }),
+    // A late answer for a device the user already left is dropped, not reported.
+    isCurrent: () => token === meterToken,
+    onReady: (nextStream) => startMeterAnalyser(token, nextStream),
+    onError: (error) => {
+      stopMeter();
+      const detail = serializeError(error);
+      ipcRenderer.send("audio:meter-error", detail.message, detail.name);
+    },
+  });
+});
+
+function startMeterAnalyser(token, nextStream) {
+  meterStream = nextStream;
+  try {
+    const AudioContextClass = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AudioContextClass) throw new Error("AudioContext is unavailable.");
+    const ctx = new AudioContextClass();
+    meterContext = ctx;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    ctx.createMediaStreamSource(nextStream).connect(analyser);
+    const data = new Float32Array(analyser.fftSize);
+    meterTimer = setInterval(() => {
+      try {
+        if (token !== meterToken || ctx.state !== "running") return;
+        analyser.getFloatTimeDomainData(data);
+        let peak = 0;
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = data[i];
+          const a = v < 0 ? -v : v;
+          if (a > peak) peak = a;
+          sum += v * v;
+        }
+        ipcRenderer.send("audio:meter-level", peak, Math.sqrt(sum / data.length));
+      } catch {
+        // ignore
+      }
+    }, 100);
+  } catch (error) {
+    // Called synchronously after the currency check, so this meter is current.
+    stopMeter();
+    const detail = serializeError(error);
+    ipcRenderer.send("audio:meter-error", detail.message, detail.name);
+  }
+}
+
 function cleanup() {
   stopLevelTap();
   try {
@@ -176,6 +264,7 @@ ipcRenderer.on("audio:start", async (_event, opts) => {
     ipcRenderer.send("audio:error", id, "Microphone capture is already active.");
     return;
   }
+  stopMeter();
   try {
     captureId = id;
     requestedStopEpoch = 0;
@@ -260,6 +349,7 @@ ipcRenderer.on("audio:probe", async (_event, opts) => {
   const { requestId, deviceId } = opts || {};
   if (typeof requestId !== "string" || !requestId) return;
   let probeStream = null;
+  stopMeter();
   try {
     if (recorder && recorder.state !== "inactive") {
       throw new Error("The microphone is already recording.");
