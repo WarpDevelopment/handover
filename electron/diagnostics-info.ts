@@ -6,6 +6,7 @@ import { app, screen, systemPreferences } from "electron";
 import { FULL_CAPTURE } from "../common/config";
 import { isDenyNetworkEnabled } from "./network-guard";
 import { runDoctor } from "./doctor";
+import { permissionsFor } from "./diagnostics-permissions";
 import { diagnosticsFileName, writeDiagnosticsZip, type DiagnosticsInfo } from "./diagnostics";
 import { createLogger } from "./logger";
 import { sessionsRoot } from "./recorder/session-store";
@@ -23,12 +24,7 @@ function safe<T>(fn: () => T): Safe<T> {
 }
 
 function permissions(): Record<string, unknown> {
-  if (process.platform !== "darwin") return { note: "not applicable on this platform" };
-  return {
-    screenRecording: safe(() => systemPreferences.getMediaAccessStatus("screen")),
-    microphone: safe(() => systemPreferences.getMediaAccessStatus("microphone")),
-    accessibility: safe(() => systemPreferences.isTrustedAccessibilityClient(false)),
-  };
+  return permissionsFor(process.platform, systemPreferences);
 }
 
 /** Collect machine state for the diagnostics zip. No recording content. */

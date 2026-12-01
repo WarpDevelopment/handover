@@ -6,6 +6,7 @@ import type { SessionSummary } from "../common/ipc";
 import {
   NARRATION_FILE,
   type NarrationLanguage,
+  type NarrationQuality,
   type NarrationTranscript,
 } from "../common/narration";
 import type { SessionMeta } from "../common/types";
@@ -26,15 +27,28 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
+/** The optional quality object of a narration.json, or null when absent or malformed. */
+export function readNarrationQuality(value: unknown): NarrationQuality | null {
+  if (typeof value !== "object" || value === null) return null;
+  const q = value as Record<string, unknown>;
+  if (typeof q.droppedQuietChunks !== "number" || !Number.isFinite(q.droppedQuietChunks)) return null;
+  const db = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return { droppedQuietChunks: q.droppedQuietChunks, peakDb: db(q.peakDb), rmsDb: db(q.rmsDb) };
+}
+
 async function loadNarration(
   dir: string,
-): Promise<{ segmentCount: number; updatedAt: number } | null> {
+): Promise<{ segmentCount: number; updatedAt: number; quality: NarrationQuality | null } | null> {
   const file = path.join(dir, NARRATION_FILE);
   try {
     const raw = JSON.parse(await readFile(file, "utf8")) as NarrationTranscript;
     if (!Array.isArray(raw?.segments)) return null;
     const info = await stat(file);
-    return { segmentCount: raw.segments.length, updatedAt: info.mtimeMs };
+    return {
+      segmentCount: raw.segments.length,
+      updatedAt: info.mtimeMs,
+      quality: readNarrationQuality(raw.quality),
+    };
   } catch {
     return null;
   }
@@ -146,6 +160,7 @@ async function summarize(root: string, name: string): Promise<SessionSummary | n
     hasNarration: narration !== null,
     narrationSegmentCount: narration?.segmentCount ?? null,
     narrationUpdatedAt: narration?.updatedAt ?? null,
+    narrationQuality: narration?.quality ?? null,
   };
 }
 

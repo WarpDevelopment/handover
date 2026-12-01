@@ -52,6 +52,7 @@ test("session size includes every artifact and deletion removes the whole direct
       "hasVideo",
       "id",
       "narrationLanguage",
+      "narrationQuality",
       "narrationSegmentCount",
       "narrationUpdatedAt",
       "processed",

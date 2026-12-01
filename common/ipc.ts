@@ -1,5 +1,5 @@
 import type { MicrophoneDevice } from "./microphone";
-import type { NarrationLanguage } from "./narration";
+import type { NarrationLanguage, NarrationQuality } from "./narration";
 import type { ScreenSource } from "./screen";
 import type { RecorderState } from "./types";
 import type {
@@ -45,6 +45,8 @@ export interface SessionSummary {
   hasNarration: boolean;
   narrationSegmentCount: number | null;
   narrationUpdatedAt: number | null;
+  /** What the silence gate saw; absent for transcripts written before it reported. */
+  narrationQuality?: NarrationQuality | null;
 }
 
 export type NarrationModelState = "missing" | "downloading" | "ready" | "error";

@@ -23,7 +23,7 @@ import { createLogger } from "../logger";
 import { isValidSessionId, sessionDir } from "../recorder/session-store";
 import { shouldTranscribeBeforeAnalyze } from "./analyze-gate";
 import { NO_NARRATION_ERROR, transcribeIfCachedWith } from "./no-narration";
-import { transcribeNarration } from "./transcribe";
+import { mergeQuality, transcribeNarration } from "./transcribe";
 import { getAsrPipeline, isNarrationModelCached } from "./whisper";
 
 const log = createLogger("Narration");
@@ -260,6 +260,7 @@ export class NarrationManager {
         );
         transcript.model ||= segmentTranscript.model;
         transcript.segments.push(...segmentTranscript.segments);
+        transcript.quality = mergeQuality(transcript.quality, segmentTranscript.quality);
       }
       transcript.segments.sort((a, b) => a.atMs - b.atMs);
       signal?.throwIfAborted();

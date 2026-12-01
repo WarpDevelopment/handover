@@ -137,12 +137,44 @@ export interface NarrationSegment {
   text: string;
 }
 
+/**
+ * What the silence gate saw. Written only into newly written narration.json files and
+ * never exported: the package builder reads `segments` alone.
+ */
+export interface NarrationQuality {
+  /** Whisper chunks with real text that the silence gate dropped. */
+  droppedQuietChunks: number;
+  /** Decoded peak level in dBFS (null when there was no signal at all). */
+  peakDb: number | null;
+  /** Decoded RMS level in dBFS (null when there was no signal at all). */
+  rmsDb: number | null;
+}
+
 export interface NarrationTranscript {
   /** The Whisper model id that produced this transcript. */
   model: string;
   /** The explicitly selected source language, preserved rather than translated. */
   language: NarrationLanguage;
   segments: NarrationSegment[];
+  /** Optional; absent in files written before the gate reported what it dropped. */
+  quality?: NarrationQuality;
+}
+
+/** The Library's one-line voice narration status. */
+export function narrationResultLabel(info: {
+  hasNarration: boolean;
+  hasAudio: boolean;
+  segmentCount: number | null;
+  quality?: NarrationQuality | null;
+}): string {
+  if (info.hasNarration) {
+    const count = info.segmentCount ?? 0;
+    if (count > 0) return `transcribed (${count} segments)`;
+    return (info.quality?.droppedQuietChunks ?? 0) > 0
+      ? "The recording is too quiet to transcribe"
+      : "No speech found in the recording";
+  }
+  return info.hasAudio ? "recorded, not transcribed yet" : "none";
 }
 
 /** Filename of the transcript within a session folder. */
