@@ -197,7 +197,13 @@ export class AudioRecorder {
     message: string | undefined,
     fallback: string,
   ): string {
-    return microphoneErrorMessage({ platform: this.platform, errorName, message, fallback });
+    return microphoneErrorMessage({
+      platform: this.platform,
+      errorName,
+      message,
+      fallback,
+      accessStatus: this.microphoneAccessStatus(),
+    });
   }
 
   createSession(

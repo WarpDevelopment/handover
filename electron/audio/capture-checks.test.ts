@@ -174,6 +174,30 @@ test("item 9: NotAllowedError on Windows says where to fix it", () => {
   );
 });
 
+test("item 9: on Windows a 'denied' access status names the setting whatever the error is", () => {
+  // Chromium may report the blocked switch as NotReadableError, not NotAllowedError.
+  assert.equal(
+    microphoneErrorMessage({
+      platform: "win32",
+      errorName: "NotReadableError",
+      message: "Could not start audio source",
+      fallback: "Microphone capture failed.",
+      accessStatus: "denied",
+    }),
+    WINDOWS_BLOCKED,
+  );
+  assert.equal(
+    microphoneErrorMessage({
+      platform: "win32",
+      errorName: "NotReadableError",
+      message: "Could not start audio source",
+      fallback: "x",
+      accessStatus: "granted",
+    }),
+    "Could not start audio source",
+  );
+});
+
 test("item 9: other platforms and other errors keep the browser's message", () => {
   assert.equal(
     microphoneErrorMessage({

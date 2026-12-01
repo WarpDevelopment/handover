@@ -123,8 +123,13 @@ export function microphoneErrorMessage(input: {
   errorName?: string;
   message?: string;
   fallback: string;
+  /** Electron's microphone access status; on Windows the reliable signal. */
+  accessStatus?: string | null;
 }): string {
-  if (input.platform === "win32" && input.errorName === "NotAllowedError") {
+  if (
+    input.platform === "win32" &&
+    (input.errorName === "NotAllowedError" || input.accessStatus === "denied")
+  ) {
     return WINDOWS_MICROPHONE_BLOCKED;
   }
   // Chromium's OverconstrainedError carries an empty message.
