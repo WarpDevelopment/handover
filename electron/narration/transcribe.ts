@@ -1,4 +1,10 @@
-import type { NarrationLanguage, NarrationSegment } from "../../common/narration";
+import { DEAD_PEAK_DB } from "../../common/audio-level";
+import {
+  isSilentRecording,
+  type NarrationLanguage,
+  type NarrationQuality,
+  type NarrationSegment,
+} from "../../common/narration";
 import { decodeAudioFile } from "../audio/decode";
 import { createLogger } from "../logger";
 import { detectSilence, type SilenceSpan } from "./audio-analysis";
@@ -24,7 +30,7 @@ export async function transcribeNarration(
   language: NarrationLanguage,
   pipe: AsrPipeline,
   signal?: AbortSignal,
-): Promise<{ model: string; segments: NarrationSegment[] }> {
+): Promise<{ model: string; segments: NarrationSegment[]; quality: NarrationQuality }> {
   const samples = await decodeAudioFile(audioPath, signal);
   signal?.throwIfAborted();
   if (samples.length === 0) {
@@ -41,14 +47,80 @@ export async function transcribeNarration(
     ? result.chunks
     : [{ timestamp: [0, durationSec] as [number, number | null], text: result.text ?? "" }];
 
+  const { segments, droppedQuietChunks } = selectNarrationSegments(
+    raw,
+    silences,
+    anchorDeltaMs,
+    durationSec,
+  );
+  const levels = signalLevelsDb(samples);
+  const quality: NarrationQuality = { droppedQuietChunks, ...levels };
+  log.info(`transcribed ${raw.length} chunks -> ${segments.length} narration segments`);
+  const levelLog = narrationLevelLog(segments.length, droppedQuietChunks, levels);
+  if (levelLog?.level === "warn") log.warn(levelLog.text);
+  else if (levelLog) log.info(levelLog.text);
+  return { model: narrationModelId(), segments, quality };
+}
+
+/**
+ * The log line about one segment's decoded level, or null when there is
+ * nothing to say. Silence below the level tap's dead line comes first: it is
+ * decided from the decoded samples, so a broken tap can never cause it.
+ */
+export function narrationLevelLog(
+  keptSegments: number,
+  droppedQuietChunks: number,
+  levels: { peakDb: number | null; rmsDb: number | null },
+): { level: "warn" | "info"; text: string } | null {
+  const levelText = `peak ${fmtDb(levels.peakDb)} dBFS, rms ${fmtDb(levels.rmsDb)} dBFS`;
+  if (isSilentRecording({ droppedQuietChunks, ...levels })) {
+    return {
+      level: "warn",
+      text: `narration segment is silent: decoded ${levelText} (dead line ${DEAD_PEAK_DB} dBFS)`,
+    };
+  }
+  if (isTooQuiet(keptSegments, droppedQuietChunks)) {
+    return {
+      level: "warn",
+      text: `narration looks too quiet: ${droppedQuietChunks} chunks with text dropped, ${levelText}`,
+    };
+  }
+  if (droppedQuietChunks > 0) {
+    return {
+      level: "info",
+      text: `silence gate dropped ${droppedQuietChunks} chunks with text, ${levelText}`,
+    };
+  }
+  return null;
+}
+
+export interface RawChunk {
+  timestamp?: [number, number | null] | number[];
+  text?: string;
+}
+
+/**
+ * Keep meaningful chunks that are not mostly silence. `droppedQuietChunks` counts the
+ * chunks with real text that the silence gate removed.
+ */
+export function selectNarrationSegments(
+  raw: RawChunk[],
+  silences: SilenceSpan[],
+  anchorDeltaMs: number,
+  durationSec: number,
+): { segments: NarrationSegment[]; droppedQuietChunks: number } {
   const segments: NarrationSegment[] = [];
+  let droppedQuietChunks = 0;
   for (const chunk of raw) {
     const text = (chunk.text ?? "").trim();
     if (!isMeaningfulNarrationText(text)) continue;
 
     const startSec = chunk.timestamp?.[0] ?? 0;
     const endSec = chunk.timestamp?.[1] ?? Math.min(durationSec, startSec + 2);
-    if (isMostlySilent(startSec, endSec, silences)) continue;
+    if (isMostlySilent(startSec, endSec, silences)) {
+      droppedQuietChunks += 1;
+      continue;
+    }
 
     segments.push({
       atMs: Math.max(0, Math.round(startSec * 1000 + anchorDeltaMs)),
@@ -56,10 +128,46 @@ export async function transcribeNarration(
       text,
     });
   }
-
   segments.sort((a, b) => a.atMs - b.atMs);
-  log.info(`transcribed ${raw.length} chunks -> ${segments.length} narration segments`);
-  return { model: narrationModelId(), segments };
+  return { segments, droppedQuietChunks };
+}
+
+/** True when real words were heard but every one of them was dropped by the silence gate. */
+export function isTooQuiet(keptSegments: number, droppedQuietChunks: number): boolean {
+  return keptSegments === 0 && droppedQuietChunks > 0;
+}
+
+/** Combine per-segment gate numbers: dropped chunks add up, levels keep the loudest. */
+export function mergeQuality(a: NarrationQuality | undefined, b: NarrationQuality): NarrationQuality {
+  if (!a) return { ...b };
+  const max = (x: number | null, y: number | null) =>
+    x === null ? y : y === null ? x : Math.max(x, y);
+  return {
+    droppedQuietChunks: a.droppedQuietChunks + b.droppedQuietChunks,
+    peakDb: max(a.peakDb, b.peakDb),
+    rmsDb: max(a.rmsDb, b.rmsDb),
+  };
+}
+
+function toDb(linear: number): number | null {
+  return linear > 0 ? Math.round(20 * Math.log10(linear) * 10) / 10 : null;
+}
+
+function fmtDb(db: number | null): string {
+  return db === null ? "-inf" : db.toFixed(1);
+}
+
+/** Peak and RMS of decoded samples in dBFS; null when the signal is exactly zero. */
+export function signalLevelsDb(samples: Float32Array): { peakDb: number | null; rmsDb: number | null } {
+  let peak = 0;
+  let energy = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.abs(samples[i]);
+    if (v > peak) peak = v;
+    energy += v * v;
+  }
+  const rms = samples.length > 0 ? Math.sqrt(energy / samples.length) : 0;
+  return { peakDb: toDb(peak), rmsDb: toDb(rms) };
 }
 
 /**

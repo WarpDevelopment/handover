@@ -1,35 +1,21 @@
-/* Segoe Sans — Scout's brand typeface (bundled from the Scout app). */
-@font-face {
-  font-family: "Segoe Sans";
-  src: url("./assets/fonts/Segoe-sans.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Segoe Sans";
-  src: url("./assets/fonts/Segoe-sans-Italic.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: italic;
-  font-display: swap;
-}
+/* Typography uses the system font stack; no typefaces are bundled. */
 
 :root {
   color-scheme: light;
-  /* ── Scout skin (light) — the warm "cream" companion look ────────────────
-     Scout's default identity: a warm cream canvas (hue 36) with neutral-grey
-     ink and the "lobster" coral accent. Neutrals stay desaturated; only the
-     canvas and the sand accent carry warmth, exactly as Scout does. */
-  --deck: hsl(36, 33%, 97%);       /* window canvas — warm cream (Scout surface-default) */
+  /* ── Light skin — the warm "cream" look ──────────────────────────────────
+     A warm cream canvas (hue 36) with neutral-grey ink and the "lobster"
+     coral accent. Neutrals stay desaturated; only the canvas and the sand
+     accent carry warmth. */
+  --deck: hsl(36, 33%, 97%);       /* window canvas — warm cream (default surface) */
   --surface: hsl(0, 0%, 100%);     /* raised panels / cards / rows */
-  --surface-2: hsl(40, 19%, 94%);  /* chips / inset controls — warm sand (Scout brand-subtle) */
-  --line: hsl(0, 0%, 87%);         /* Scout border-subtle */
+  --surface-2: hsl(40, 19%, 94%);  /* chips / inset controls — warm sand (subtle brand tint) */
+  --line: hsl(0, 0%, 87%);         /* subtle border */
   --line-strong: hsl(0, 0%, 74%);  /* neutral hover / stronger divider */
-  --text: hsl(0, 0%, 14%);         /* Scout foreground-primary */
-  --muted: hsl(0, 0%, 44%);        /* Scout foreground-tertiary */
+  --text: hsl(0, 0%, 14%);         /* primary foreground */
+  --muted: hsl(0, 0%, 44%);        /* tertiary foreground */
   --faint: hsl(0, 0%, 53%);        /* least-emphasis labels */
 
-  /* Lobster brand — Scout's signature coral. Light mode uses the base solid
+  /* Lobster brand — the signature coral. Light mode uses the base solid
      hsl(7, 76%, 50%) ≈ #E0341E, with white text on the fill. */
   --brand: hsl(7, 76%, 50%);
   --brand-hover: hsl(7, 76%, 43%);
@@ -45,13 +31,13 @@
      coral. Everything referencing it inherits the shift. */
   --signal: var(--brand);
   --signal-dim: rgba(var(--brand-rgb), 0.13);
-  --go: hsl(158, 100%, 26%);       /* Scout success-loud (dark green) */
+  --go: hsl(158, 100%, 26%);       /* success green (dark) */
   --go-rgb: 0, 133, 84;
   --warn: hsl(35, 92%, 42%);       /* amber for "needs setup" (not an error) */
   --warn-rgb: 206, 123, 9;
 
-  --sans: "Segoe Sans", Aptos, Calibri, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, sans-serif;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   --mono: Consolas, "SF Mono", "JetBrains Mono", Menlo, "Courier New", monospace;
 }
 
@@ -77,7 +63,7 @@ body[data-route="recording-controls"] {
   /* ── HUD skin (dark) — the recording overlay's night surface ─────────────
      An always-on-top bar floats over arbitrary screen content, so it stays a
      dark HUD for legibility. These tokens make that darkness a deliberate part
-     of the Scout system: desaturated neutrals with a whisper of warmth (hue 30–40)
+     of the design system: desaturated neutrals with a whisper of warmth (hue 30–40)
      so it belongs to the cream family, and the SAME lobster-coral accent as the
      main app — reused from the global --brand / --rec / --signal tokens. */
   --hud-surface: hsl(30, 6%, 13%);      /* bar / dialog / menu card */
@@ -457,6 +443,28 @@ button:focus-visible,
   min-height: 100vh;
 }
 
+/* Tester warning: always visible, fixed 20px so the floating bar's bounds stay exact. */
+.test-banner {
+  box-sizing: border-box;
+  height: 20px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #f5c542;
+  color: #2b2100;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-app-region: drag;
+}
+
 /* The signature: a physical record transport. */
 .transport {
   display: flex;
@@ -784,6 +792,60 @@ button:focus-visible,
 .narrate-select-wrap {
   position: relative;
   min-width: 0;
+}
+
+.narrate-meter-row {
+  display: contents;
+}
+
+.narrate-meter-body {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.narrate-meter {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(var(--brand-rgb), 0.16);
+  overflow: hidden;
+}
+
+.narrate-meter-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--brand);
+  transform-origin: left center;
+  transition: transform 90ms linear;
+}
+
+.narrate-meter-note {
+  min-width: 76px;
+  font-size: 11px;
+  color: var(--brand-ink);
+}
+
+.narrate-meter-retry {
+  flex: none;
+  padding: 2px 9px;
+  border: 1px solid rgba(var(--brand-rgb), 0.42);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.narrate-meter-retry:hover {
+  border-color: rgba(var(--brand-rgb), 0.7);
+}
+
+.narrate-meter-retry:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(var(--brand-rgb), 0.22);
 }
 
 .narrate-select-wrap select {
@@ -1263,6 +1325,46 @@ dialog.ai-connection-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
     border-color: rgba(var(--brand-rgb), 0.5);
     background: rgba(var(--brand-rgb), 0.18);
     color: var(--hud-accent);
+  }
+
+  .recording-microphone {
+    position: relative;
+  }
+
+  .recording-microphone-meter {
+    position: absolute;
+    left: 7px;
+    right: 7px;
+    bottom: 3px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .recording-microphone-meter-fill {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: currentColor;
+    transform-origin: left center;
+    transition: transform 90ms linear;
+  }
+
+  .recording-microphone-split.no-sound {
+    border-color: color-mix(in srgb, var(--hud-warn) 55%, transparent);
+    background: color-mix(in srgb, var(--hud-warn) 14%, transparent);
+    color: var(--hud-warn);
+  }
+
+  .recording-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   .recording-microphone-split.error {
@@ -3260,7 +3362,7 @@ dialog.ai-connection-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 
 /* ==========================================================================
    Read-first review tiles (src/plan-edit.tsx). Each gate reads as a calm report
-   of what Copilot proposed; a field becomes an input only when clicked. Controls
+   of what was proposed; a field becomes an input only when clicked. Controls
    (reorder / remove) are revealed on hover. No wall of text boxes by default.
    ========================================================================== */
 

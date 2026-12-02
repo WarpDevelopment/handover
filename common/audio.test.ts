@@ -116,3 +116,27 @@ test("audio metadata preserves a supported language and defaults legacy recordin
     /unsupported transcription language/i,
   );
 });
+
+test("audio.json round-trips with and without capture diagnostics", () => {
+  const base = {
+    file: "audio/segment-0001.webm",
+    startEpoch: 1_000,
+    stopEpoch: 2_000,
+    durationMs: 1_000,
+    sessionStartMs: 0,
+    sessionEndMs: 1_000,
+    videoStartMs: null,
+    videoEndMs: null,
+    bytes: 40,
+  };
+  const withDiag = { ...base, peakDb: -20.5, rmsDb: -35, chunks: 3 };
+  for (const segments of [[base], [withDiag], [base, withDiag]]) {
+    const manifest = { version: AUDIO_MANIFEST_VERSION, segments };
+    const parsed = JSON.parse(JSON.stringify(manifest));
+    assert.equal(isAudioManifestV2(parsed), true);
+    assert.equal(readAudioSources(parsed).length, segments.length);
+  }
+  const [aligned] = alignAudioSegmentsToVideo([withDiag], 1_000);
+  assert.equal(aligned.peakDb, -20.5);
+  assert.equal(aligned.chunks, 3);
+});

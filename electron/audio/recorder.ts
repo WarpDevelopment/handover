@@ -7,13 +7,25 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, type IpcMainEvent } from "electron";
 
 import {
-  AUDIO_MANIFEST_VERSION,
   alignAudioSegmentsToVideo,
   type AudioManifestV2,
   type AudioSegment,
   type LegacyAudioMetadata,
 } from "../../common/audio";
+import {
+  formatDb,
+  LevelDetector,
+  LevelWatchdog,
+  meterFraction,
+  SegmentLevelStats,
+  Throttle,
+  toDb,
+  type MicrophoneLevelState,
+} from "../../common/audio-level";
+import { IPC } from "../../common/ipc";
+import { TestMeterController } from "./test-meter";
 import type {
+  MicrophoneLevelUpdate,
   MicrophonePermissionState,
   MicrophoneSettingsResult,
   MicrophoneSettingsStatus,
@@ -29,6 +41,20 @@ import {
 } from "../../common/microphone";
 import type { NarrationLanguage } from "../../common/narration";
 import { createLogger } from "../logger";
+import {
+  CaptureStartError,
+  captureErrorName,
+  discardedSegmentWarning,
+  fallbackNotice,
+  microphoneErrorMessage,
+  narrateBlockedMessage,
+  NO_AUDIO_AFTER_MS,
+  NO_AUDIO_ERROR,
+  noAudioArriving,
+  sessionAudioManifest,
+  shouldRetryOnDefault,
+  shownLevelState,
+} from "./capture-checks";
 import type {
   AudioCaptureEnded,
   SessionAudioRecorder,
@@ -66,6 +92,31 @@ interface PendingSegment {
   startedResolve: ((device: MicrophoneDevice) => void) | null;
   startedReject: ((error: Error) => void) | null;
   stoppedResolve: (() => void) | null;
+  /** Non-empty chunks received. */
+  chunks: number;
+  /** Level tap bookkeeping; purely informational, never decides anything. */
+  stats: SegmentLevelStats;
+  detector: LevelDetector;
+  throttle: Throttle;
+  tap: string;
+  lastLevelState: MicrophoneLevelState;
+  watchdog: LevelWatchdog;
+  watchdogTimer: NodeJS.Timeout | null;
+  /** Main-process clock at `audio:started`, for the no-audio check. */
+  startedAtMs: number | null;
+  noAudioTimer: NodeJS.Timeout | null;
+  /** The system muted the track: the bar shows "No sound"; nothing is ended. */
+  muted: boolean;
+  muteEvents: number;
+  /** Chunks the capture window failed to send. */
+  chunkErrors: number;
+}
+
+/** Platform facts the recorder reads; injected so main.ts owns the Electron calls. */
+export interface CaptureEnvironment {
+  platform?: NodeJS.Platform;
+  /** Electron's `systemPreferences.getMediaAccessStatus("microphone")`. */
+  microphoneAccessStatus?: () => string;
 }
 
 interface StoredPreferences {
@@ -103,6 +154,10 @@ export class AudioRecorder {
   private permission: MicrophonePermissionState = "unknown";
   private devices: MicrophoneDevice[] = [SYSTEM_DEFAULT_MICROPHONE];
   private settingsError: string | null = null;
+  /** Set when this session's capture fell back to the system default. */
+  private runtimeFallback: string | null = null;
+  /** The microphone was switched on at least once in this session. */
+  private microphoneTried = false;
   private readonly probes = new Map<string, PendingProbe>();
   private readonly settingsOperations = new Set<Promise<unknown>>();
 
@@ -114,12 +169,75 @@ export class AudioRecorder {
   private disableTask: Promise<AudioSegment | null> | null = null;
   private readonly segments: AudioSegment[] = [];
   private onCaptureEnded: (event: AudioCaptureEnded) => void = () => undefined;
+  private meterDetector = new LevelDetector();
+  private meterThrottle = new Throttle(90);
+  /** Settings-panel test meter: a level for the chosen device, no recording. */
+  private readonly testMeter = new TestMeterController({
+    segmentActive: () => this.active !== null,
+    send: (message) => {
+      if (!this.win || this.win.isDestroyed()) return;
+      if (message.type === "start") {
+        this.meterDetector = new LevelDetector();
+        this.meterThrottle.reset();
+        this.win.webContents.send("audio:meter-start", {
+          deviceId: message.deviceId,
+        });
+      } else {
+        this.win.webContents.send("audio:meter-stop");
+      }
+    },
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    onStopped: (reason, message) =>
+      this.onLevel(
+        reason === "requested"
+          ? { level: 0, state: "no-data" }
+          : {
+              level: 0,
+              state: "stopped",
+              stopReason: reason,
+              ...(message ? { message } : {}),
+            },
+      ),
+  });
 
   constructor(
     private readonly onSettingsChanged: (
       status: MicrophoneSettingsStatus,
     ) => void = () => undefined,
+    private readonly onLevel: (update: MicrophoneLevelUpdate) => void = () =>
+      undefined,
+    private readonly environment: CaptureEnvironment = {},
   ) {}
+
+  private get platform(): NodeJS.Platform {
+    return this.environment.platform ?? process.platform;
+  }
+
+  /** The OS microphone access status, or null when it cannot be read here. */
+  private microphoneAccessStatus(): string | null {
+    if (this.platform !== "win32" || !this.environment.microphoneAccessStatus) return null;
+    try {
+      return this.environment.microphoneAccessStatus();
+    } catch (error) {
+      log.warn("could not read the microphone access status:", errorMessage(error));
+      return null;
+    }
+  }
+
+  private describeError(
+    errorName: string | undefined,
+    message: string | undefined,
+    fallback: string,
+  ): string {
+    return microphoneErrorMessage({
+      platform: this.platform,
+      errorName,
+      message,
+      fallback,
+      accessStatus: this.microphoneAccessStatus(),
+    });
+  }
 
   createSession(
     onCaptureEnded: (event: AudioCaptureEnded) => void,
@@ -148,9 +266,10 @@ export class AudioRecorder {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.testMeter.stop();
     for (const probe of this.probes.values()) {
       clearTimeout(probe.timeout);
-      probe.resolve({ ok: false, error: "Skill Recorder is shutting down." });
+      probe.resolve({ ok: false, error: "Handover is shutting down." });
     }
     this.probes.clear();
     if (this.ipcRegistered) {
@@ -161,6 +280,15 @@ export class AudioRecorder {
       ipcMain.removeListener("audio:devices", this.onDevices);
       ipcMain.removeListener("audio:device-error", this.onDeviceError);
       ipcMain.removeListener("audio:probe-result", this.onProbeResult);
+      ipcMain.removeListener("audio:track-mute", this.onTrackMute);
+      ipcMain.removeListener("audio:chunk-error", this.onChunkError);
+      ipcMain.removeListener("audio:level", this.onLevelReading);
+      ipcMain.removeListener("audio:level-unavailable", this.onLevelUnavailable);
+      ipcMain.removeListener("audio:level-state", this.onLevelState);
+      ipcMain.removeListener("audio:meter-level", this.onMeterLevel);
+      ipcMain.removeListener("audio:meter-error", this.onMeterError);
+      ipcMain.removeHandler(IPC.microphoneMeterStart);
+      ipcMain.removeHandler(IPC.microphoneMeterStop);
       this.ipcRegistered = false;
     }
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
@@ -184,9 +312,11 @@ export class AudioRecorder {
       selectedDeviceId: resolved.device.id,
       selectedDeviceLabel: resolved.device.label,
       preferredDeviceUnavailable: resolved.unavailable,
-      fallback: resolved.unavailable
-        ? `${preferredLabel} is unavailable. System default will be used.`
-        : null,
+      fallback:
+        this.runtimeFallback ??
+        (resolved.unavailable
+          ? `${preferredLabel} is unavailable. System default will be used.`
+          : null),
       error: this.settingsError,
     };
   }
@@ -234,6 +364,15 @@ export class AudioRecorder {
     }
 
     if (enabled && !this.preferences.narrationEnabled) {
+      // Windows can block every desktop app; say where to fix it before probing.
+      const blocked = narrateBlockedMessage(this.platform, this.microphoneAccessStatus());
+      if (blocked) {
+        this.permission = "denied";
+        this.settingsError = blocked;
+        this.emitSettings();
+        log.warn("narration refused:", blocked);
+        return { ok: false, status: this.settings(), error: blocked };
+      }
       const probe = await this.requestPermission();
       if (!probe.ok) {
         return {
@@ -313,9 +452,42 @@ export class AudioRecorder {
     this.onCaptureEnded = onCaptureEnded;
   }
 
-  /** Request microphone access and begin a new independently timestamped segment. */
+  /**
+   * Begin a segment on `deviceId`. When that specific device is gone or its id
+   * changed, retry once on the system default and say so in the fallback notice.
+   */
   private async enable(
     deviceId = SYSTEM_DEFAULT_MICROPHONE_ID,
+  ): Promise<MicrophoneDevice> {
+    if (this.dir) this.microphoneTried = true;
+    if (this.runtimeFallback) {
+      this.runtimeFallback = null;
+      this.emitSettings();
+    }
+    try {
+      return await this.enableOn(deviceId);
+    } catch (error) {
+      const name = captureErrorName(error);
+      if (!shouldRetryOnDefault(name, deviceId)) throw error;
+      const requestedLabel =
+        this.devices.find((device) => device.id === deviceId)?.label ??
+        (this.preferences.microphone.id === deviceId
+          ? this.preferences.microphone.label
+          : "");
+      log.warn(
+        `microphone "${requestedLabel || deviceId}" failed (${name}); retrying on the system default`,
+      );
+      const device = await this.enableOn(SYSTEM_DEFAULT_MICROPHONE_ID);
+      this.runtimeFallback = fallbackNotice(requestedLabel);
+      this.settingsError = null;
+      this.emitSettings();
+      return device;
+    }
+  }
+
+  /** Request microphone access and begin a new independently timestamped segment. */
+  private async enableOn(
+    deviceId: string,
   ): Promise<MicrophoneDevice> {
     if (!this.dir) {
       throw new Error("Microphone capture is not available for this recording.");
@@ -324,6 +496,8 @@ export class AudioRecorder {
       throw new Error("The microphone service is unavailable.");
     }
     if (this.active) throw new Error("Microphone capture is already active.");
+    // A recording takes the device: release the settings test meter first.
+    this.testMeter.stop("interrupted");
 
     const number = ++this.sequence;
     const id = `segment-${String(number).padStart(4, "0")}`;
@@ -347,6 +521,21 @@ export class AudioRecorder {
       startedResolve: null,
       startedReject: null,
       stoppedResolve: null,
+      chunks: 0,
+      stats: new SegmentLevelStats(),
+      detector: new LevelDetector(),
+      // 90 ms, not 100: the 100 ms timer in the capture window jitters, and a
+      // strict 100 would drop every other reading.
+      throttle: new Throttle(90),
+      tap: "not started",
+      lastLevelState: "no-data",
+      watchdog: new LevelWatchdog(),
+      watchdogTimer: null,
+      startedAtMs: null,
+      noAudioTimer: null,
+      muted: false,
+      muteEvents: 0,
+      chunkErrors: 0,
     };
     stream.once("error", (error) => {
       active.failed = true;
@@ -425,6 +614,26 @@ export class AudioRecorder {
 
     await closeStream(active.stream);
     this.active = null;
+    if (active.noAudioTimer) clearTimeout(active.noAudioTimer);
+    active.noAudioTimer = null;
+    if (active.watchdogTimer) clearInterval(active.watchdogTimer);
+    active.watchdogTimer = null;
+    this.onLevel({ level: 0, state: "no-data" });
+    const levels = active.stats.summary();
+    log.info(
+      `microphone segment ended: ${active.id} device="${active.device?.label ?? "unknown"}" ` +
+        `bytes=${active.bytes} chunks=${active.chunks} ` +
+        `durationMs=${
+          active.startEpoch != null && active.stopEpoch != null
+            ? Math.round(active.stopEpoch - active.startEpoch)
+            : "n/a"
+        } ` +
+        `peakDb=${formatDb(levels.peakDb)} meanRmsDb=${formatDb(levels.meanRmsDb)} ` +
+        `levels=${levels.count} deadSeconds=${active.detector.deadSeconds} ` +
+        `tap=${active.tap}${active.failed ? " failed=true" : ""}` +
+        `${active.chunkErrors ? ` chunkErrors=${active.chunkErrors}` : ""}` +
+        `${active.muteEvents ? ` muteEvents=${active.muteEvents}` : ""}`,
+    );
 
     if (
       active.failed ||
@@ -433,9 +642,17 @@ export class AudioRecorder {
       active.stopEpoch == null
     ) {
       if (existsSync(active.file)) await unlink(active.file).catch(() => undefined);
-      if (active.error) {
-        log.warn("discarded unusable microphone segment:", active.error);
-      }
+      const warning = discardedSegmentWarning({
+        id: active.id,
+        deviceLabel: active.device?.label ?? "unknown",
+        bytes: active.bytes,
+        durationMs:
+          active.startEpoch != null && active.stopEpoch != null
+            ? Math.round(active.stopEpoch - active.startEpoch)
+            : null,
+        error: active.error,
+      });
+      if (warning) log.warn(warning);
       return null;
     }
 
@@ -451,6 +668,13 @@ export class AudioRecorder {
       videoStartMs: null,
       videoEndMs: null,
       bytes: active.bytes,
+      chunks: active.chunks,
+      ...(levels.count > 0
+        ? {
+            peakDb: Math.round(levels.peakDb * 10) / 10,
+            rmsDb: Math.round(levels.meanRmsDb * 10) / 10,
+          }
+        : {}),
     };
     this.segments.push(segment);
     log.info(
@@ -467,16 +691,22 @@ export class AudioRecorder {
     if (this.active) await this.disable();
 
     const segments = alignAudioSegmentsToVideo(this.segments, videoStartEpoch);
-    const manifest: AudioManifestV2 | null =
-      segments.length > 0
-        ? {
-            version: AUDIO_MANIFEST_VERSION,
-            narrationLanguage: this.narrationLanguage,
-            segments,
-          }
-        : null;
+    // With Narrate on and nothing saved, a marker keeps the session from
+    // looking like one recorded with Narrate off.
+    const { manifest, warning } = sessionAudioManifest({
+      segments,
+      attempted: this.microphoneTried,
+      narrationLanguage: this.narrationLanguage,
+    });
+    if (warning) log.warn(warning);
 
     try {
+      if (segments.length === 0 && this.dir) {
+        await rm(path.join(this.dir, AUDIO_DIR), {
+          recursive: true,
+          force: true,
+        });
+      }
       if (manifest) {
         const file = path.join(this.dir, "audio.json");
         const temp = `${file}.tmp.${process.pid}.${Date.now()}`;
@@ -488,10 +718,6 @@ export class AudioRecorder {
         }
       } else if (this.dir) {
         await rm(path.join(this.dir, "audio.json"), { force: true });
-        await rm(path.join(this.dir, AUDIO_DIR), {
-          recursive: true,
-          force: true,
-        });
       }
       return manifest;
     } finally {
@@ -507,6 +733,7 @@ export class AudioRecorder {
     const active = this.ownedSegment(event, id);
     if (!active || !(chunk instanceof Uint8Array) || chunk.byteLength === 0) return;
     const buffer = Buffer.from(chunk);
+    active.chunks += 1;
     active.bytes += buffer.byteLength;
     active.stream.write(buffer);
   };
@@ -522,6 +749,28 @@ export class AudioRecorder {
     const device = readActiveDevice(rawDevice, active.requestedDeviceId);
     active.startEpoch = epoch;
     active.device = device;
+    // A live stream gives a chunk every second, even when silent. None at all
+    // means the device opened but delivers no frames: end with a visible error.
+    active.startedAtMs = Date.now();
+    active.noAudioTimer = setTimeout(() => {
+      active.noAudioTimer = null;
+      if (this.active !== active || active.startedAtMs == null) return;
+      if (
+        !noAudioArriving({
+          elapsedMs: Date.now() - active.startedAtMs,
+          chunks: active.chunks,
+          stopRequested: active.stopRequested,
+        })
+      ) {
+        return;
+      }
+      log.warn(
+        `microphone delivered no audio: ${active.id} device="${device.label}" ` +
+          `after ${NO_AUDIO_AFTER_MS} ms, ending the segment`,
+      );
+      this.finishUnexpected(active, NO_AUDIO_ERROR, true);
+      // A little past the limit, so timer and clock jitter cannot skip the check.
+    }, NO_AUDIO_AFTER_MS + 250);
     active.startedResolve?.(device);
     active.startedResolve = null;
     active.startedReject = null;
@@ -529,6 +778,96 @@ export class AudioRecorder {
     this.settingsError = null;
     this.emitSettings();
     log.info("microphone segment started:", device.label, "at", epoch);
+  };
+
+  /** Level reading from the capture window's side-branch analyser. */
+  private readonly onLevelReading = (
+    event: IpcMainEvent,
+    id: string,
+    peak: unknown,
+    rms: unknown,
+  ) => {
+    try {
+      const active = this.ownedSegment(event, id);
+      if (!active || typeof peak !== "number" || typeof rms !== "number") return;
+      const now = Date.now();
+      active.watchdog.reading(now);
+      if (!active.watchdogTimer) {
+        // Readings that stop (the tap's context left `running`) must not leave
+        // a stale level or "No sound" on the bar: reset it to no-data.
+        active.watchdogTimer = setInterval(() => {
+          if (this.active !== active || !active.watchdog.check(Date.now())) return;
+          if (active.muted) return; // "No sound" stays while the track is muted
+          active.detector.markNoData();
+          active.lastLevelState = "no-data";
+          this.onLevel({ level: 0, state: "no-data" });
+        }, 250);
+      }
+      active.stats.add(peak, rms);
+      const state = shownLevelState(active.detector.update(now, peak), active.muted);
+      const changed = state !== active.lastLevelState;
+      active.lastLevelState = state;
+      if (!changed && !active.throttle.allow(now)) return;
+      if (changed) active.throttle.allow(now);
+      this.onLevel({ level: meterFraction(toDb(peak)), state });
+    } catch (error) {
+      log.warn("level reading ignored:", errorMessage(error));
+    }
+  };
+
+  private readonly onMeterLevel = (
+    event: IpcMainEvent,
+    peak: unknown,
+    rms: unknown,
+  ) => {
+    try {
+      if (
+        !this.ownsWindow(event) ||
+        !this.testMeter.isRunning ||
+        typeof peak !== "number" ||
+        typeof rms !== "number"
+      ) {
+        return;
+      }
+      const now = Date.now();
+      const state = this.meterDetector.update(now, peak);
+      if (!this.meterThrottle.allow(now)) return;
+      this.onLevel({ level: meterFraction(toDb(peak)), state });
+    } catch (error) {
+      log.warn("meter reading ignored:", errorMessage(error));
+    }
+  };
+
+  private readonly onMeterError = (
+    event: IpcMainEvent,
+    error: unknown,
+    errorName: unknown,
+  ) => {
+    if (!this.ownsWindow(event) || !this.testMeter.isRunning) return;
+    log.warn("microphone test meter failed:", String(error), `(${String(errorName)})`);
+    this.testMeter.stop("error", typeof error === "string" ? error : undefined);
+  };
+
+  private readonly onLevelUnavailable = (
+    event: IpcMainEvent,
+    id: string,
+    reason: unknown,
+    contextState: unknown,
+  ) => {
+    const active = this.ownedSegment(event, id);
+    if (!active) return;
+    active.tap = `unavailable (${String(reason)}; context ${String(contextState)})`;
+    log.warn("microphone level tap unavailable:", active.tap);
+  };
+
+  private readonly onLevelState = (
+    event: IpcMainEvent,
+    id: string,
+    contextState: unknown,
+  ) => {
+    const active = this.ownedSegment(event, id);
+    if (!active) return;
+    active.tap = String(contextState);
   };
 
   private readonly onStopped = (
@@ -552,6 +891,43 @@ export class AudioRecorder {
     }
   };
 
+  /** The system muted or unmuted the track. Display and log only. */
+  private readonly onTrackMute = (
+    event: IpcMainEvent,
+    id: string,
+    muted: unknown,
+  ) => {
+    const active = this.ownedSegment(event, id);
+    if (!active || typeof muted !== "boolean" || active.muted === muted) return;
+    active.muted = muted;
+    active.muteEvents += 1;
+    log.warn(
+      `microphone track ${muted ? "muted" : "unmuted"} by the system: ${active.id} ` +
+        `device="${active.device?.label ?? "unknown"}"`,
+    );
+    const state = shownLevelState(active.detector.state, muted);
+    active.lastLevelState = state;
+    active.throttle.allow(Date.now());
+    this.onLevel({ level: 0, state });
+  };
+
+  /** One chunk could not be sent. Later chunks and the stop still arrive. */
+  private readonly onChunkError = (
+    event: IpcMainEvent,
+    id: string,
+    error: unknown,
+    errorName: unknown,
+  ) => {
+    const active = this.ownedSegment(event, id);
+    if (!active) return;
+    active.chunkErrors += 1;
+    log.warn(
+      `microphone segment lost a chunk: ${active.id} (${active.chunkErrors} so far):`,
+      String(error),
+      errorName ? `(${String(errorName)})` : "",
+    );
+  };
+
   private readonly onError = (
     event: IpcMainEvent,
     id: string,
@@ -560,17 +936,21 @@ export class AudioRecorder {
   ) => {
     const active = this.ownedSegment(event, id);
     if (!active) return;
-    const reason = error || "Microphone capture failed.";
+    const reason = this.describeError(errorName, error, "Microphone capture failed.");
     active.error = reason;
     if (isPermissionDenied(errorName)) {
       this.permission = "denied";
       this.settingsError = reason;
       this.emitSettings();
     }
-    log.warn("microphone unavailable:", reason);
+    log.warn(
+      "microphone unavailable:",
+      reason,
+      errorName ? `(${errorName})` : "",
+    );
     if (active.startEpoch == null) {
       active.failed = true;
-      active.startedReject?.(new Error(reason));
+      active.startedReject?.(new CaptureStartError(reason, errorName));
       active.startedResolve = null;
       active.startedReject = null;
       return;
@@ -590,7 +970,7 @@ export class AudioRecorder {
   ) => {
     if (!this.ownsWindow(event)) return;
     if (isPermissionDenied(errorName)) this.permission = "denied";
-    this.settingsError = error || "Could not list microphones.";
+    this.settingsError = this.describeError(errorName, error, "Could not list microphones.");
     this.emitSettings();
   };
 
@@ -616,7 +996,11 @@ export class AudioRecorder {
     }
 
     if (isPermissionDenied(result.errorName)) this.permission = "denied";
-    const error = result.error || "Microphone permission was not granted.";
+    const error = this.describeError(
+      result.errorName,
+      result.error,
+      "Microphone permission was not granted.",
+    );
     this.settingsError = error;
     this.emitSettings();
     pending.resolve({ ok: false, error });
@@ -626,6 +1010,7 @@ export class AudioRecorder {
     if (!this.win || this.win.isDestroyed()) {
       return { ok: false, error: SERVICE_UNAVAILABLE };
     }
+    this.testMeter.stop("interrupted");
     const requestId = randomUUID();
     const outcome = new Promise<ProbeOutcome>((resolve) => {
       const timeout = setTimeout(() => {
@@ -703,6 +1088,7 @@ export class AudioRecorder {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
+        spellcheck: false,
         backgroundThrottling: false,
       },
     });
@@ -727,6 +1113,26 @@ export class AudioRecorder {
     ipcMain.on("audio:devices", this.onDevices);
     ipcMain.on("audio:device-error", this.onDeviceError);
     ipcMain.on("audio:probe-result", this.onProbeResult);
+    ipcMain.on("audio:track-mute", this.onTrackMute);
+    ipcMain.on("audio:chunk-error", this.onChunkError);
+    ipcMain.on("audio:level", this.onLevelReading);
+    ipcMain.on("audio:level-unavailable", this.onLevelUnavailable);
+    ipcMain.on("audio:level-state", this.onLevelState);
+    ipcMain.on("audio:meter-level", this.onMeterLevel);
+    ipcMain.on("audio:meter-error", this.onMeterError);
+    ipcMain.handle(
+      IPC.microphoneMeterStart,
+      (): { ok: boolean; error?: string } => {
+        if (this.disposed || !this.win || this.win.isDestroyed()) {
+          return { ok: false, error: SERVICE_UNAVAILABLE };
+        }
+        return this.testMeter.start(this.effectiveDeviceId());
+      },
+    );
+    ipcMain.handle(IPC.microphoneMeterStop, (): { ok: boolean } => {
+      this.testMeter.stop();
+      return { ok: true };
+    });
     this.ipcRegistered = true;
   }
 
@@ -787,6 +1193,11 @@ export class AudioRecorder {
     this.sequence = 0;
     this.segments.length = 0;
     this.onCaptureEnded = () => undefined;
+    this.microphoneTried = false;
+    if (this.runtimeFallback) {
+      this.runtimeFallback = null;
+      this.emitSettings();
+    }
   }
 
   private async loadPreferences(): Promise<void> {

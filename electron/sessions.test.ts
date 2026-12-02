@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { narrationResultLabel } from "../common/narration";
 import { deleteSession, listSessions } from "./sessions";
 
 test("session size includes every artifact and deletion removes the whole directory", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "skill-recorder-sessions-"));
-  const previousRoot = process.env.SKILL_RECORDER_SESSIONS_DIR;
-  process.env.SKILL_RECORDER_SESSIONS_DIR = root;
+  const root = await mkdtemp(path.join(tmpdir(), "handover-sessions-"));
+  const previousRoot = process.env.HANDOVER_SESSIONS_DIR;
+  process.env.HANDOVER_SESSIONS_DIR = root;
 
   try {
     const id = "storage-test";
@@ -43,12 +44,69 @@ test("session size includes every artifact and deletion removes the whole direct
     assert.equal(summary?.sizeBytes, expectedBytes);
     assert.equal(summary?.hasAudio, true);
     assert.equal(summary?.narrationLanguage, "en");
+    assert.equal(summary?.reviewed, false, "SEC-2: a recording nobody reviewed cannot be exported");
+    // The summary carries only recording facts: no analysis/skill/automation/import state.
+    assert.deepEqual(Object.keys(summary ?? {}).sort(), [
+      "durationMs",
+      "hasAudio",
+      "hasNarration",
+      "hasVideo",
+      "id",
+      "narrationAttempted",
+      "narrationLanguage",
+      "narrationQuality",
+      "narrationSegmentCount",
+      "narrationUpdatedAt",
+      "processed",
+      "reviewed",
+      "sizeBytes",
+      "startedAt",
+      "stoppedAt",
+    ]);
 
     await deleteSession(id);
     await assert.rejects(access(dir), { code: "ENOENT" });
   } finally {
-    if (previousRoot === undefined) delete process.env.SKILL_RECORDER_SESSIONS_DIR;
-    else process.env.SKILL_RECORDER_SESSIONS_DIR = previousRoot;
+    if (previousRoot === undefined) delete process.env.HANDOVER_SESSIONS_DIR;
+    else process.env.HANDOVER_SESSIONS_DIR = previousRoot;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Item 2 (rows 6, 7): the marker a session leaves when Narrate was on and nothing was saved.
+test("item 2: an attempted-but-empty narration is not shown as audio waiting for transcription", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "handover-sessions-"));
+  const previousRoot = process.env.HANDOVER_SESSIONS_DIR;
+  process.env.HANDOVER_SESSIONS_DIR = root;
+  try {
+    const write = async (id: string, audio: unknown) => {
+      const dir = path.join(root, id);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "session.json"), JSON.stringify({ id, startedAt: 1_000, stoppedAt: 2_000 }));
+      if (audio !== undefined) await writeFile(path.join(dir, "audio.json"), JSON.stringify(audio));
+    };
+    await write("attempted", { version: 2, narrationLanguage: "en", segments: [], attempted: true });
+    await write("narrate-off", undefined);
+
+    const byId = new Map((await listSessions()).map((s) => [s.id, s]));
+    const attempted = byId.get("attempted");
+    assert.equal(attempted?.hasAudio, false, "nothing to transcribe: no Transcribe button");
+    assert.equal(attempted?.narrationAttempted, true);
+    assert.equal(
+      narrationResultLabel({
+        hasNarration: attempted?.hasNarration ?? false,
+        hasAudio: attempted?.hasAudio ?? false,
+        segmentCount: attempted?.narrationSegmentCount ?? null,
+        narrationAttempted: attempted?.narrationAttempted,
+      }),
+      "Voice was on but nothing was recorded",
+    );
+    const off = byId.get("narrate-off");
+    assert.equal(off?.hasAudio, false);
+    assert.equal(off?.narrationAttempted, false);
+  } finally {
+    if (previousRoot === undefined) delete process.env.HANDOVER_SESSIONS_DIR;
+    else process.env.HANDOVER_SESSIONS_DIR = previousRoot;
     await rm(root, { recursive: true, force: true });
   }
 });
