@@ -1,11 +1,12 @@
 name: Windows
 
 on:
+  # Only main builds on push. Task and lane branches build through their pull request,
+  # so one push no longer starts two runs (and two failure emails) per workflow.
+  # A branch without a pull request can still be built from the Actions tab (workflow_dispatch).
   push:
     branches:
       - main
-      - "task/**"
-      - "lane/**"
   pull_request:
   workflow_dispatch:
 
