@@ -175,6 +175,16 @@ export function resolveReviewedCommit(component, version, sourceCommits) {
   return resolved;
 }
 
+/**
+ * libimagequant release version -> reviewed upstream commit. Upstream moved the tag v2.4.1 from
+ * ce5fdeb... (the reviewed source) to 9c6eca0f... around 28 Nov 2026, with different .c/.h sources,
+ * which broke the reviewed tag-tarball hash. The commit archive of ce5fdeb... was verified to extract
+ * to a tree identical to the reviewed tarball (diff -r clean), so we pin the commit, not the tag.
+ */
+const reviewedImagequantCommits = {
+  "2.4.1": "ce5fdeb1ccd9db288950faa21fd09c42c0a59bbb",
+};
+
 function gitArchiveSpec(name, gitRepository, commitWebBase, gitRevision) {
   return {
     fileName: `${name}-${gitRevision}.tar`,
@@ -357,10 +367,20 @@ const sourceBuilders = {
     fileName: `highway-${version}.tar.gz`,
     url: `https://github.com/google/highway/archive/refs/tags/${version}.tar.gz`,
   }),
-  imagequant: (version) => ({
-    fileName: `libimagequant-${version}.tar.gz`,
-    url: `https://github.com/lovell/libimagequant/archive/refs/tags/v${version}.tar.gz`,
-  }),
+  imagequant: (version) => {
+    const commit = reviewedImagequantCommits[version];
+    if (!commit) {
+      throw new Error(
+        `libimagequant ${version} has no reviewed commit: add one to reviewedImagequantCommits ` +
+          "in scripts/compliance.mjs after checking its source against the reviewed one.",
+      );
+    }
+    return {
+      // The commit is in the file name so a stale cache entry for the old tag cannot collide.
+      fileName: `libimagequant-${version}-${commit}.tar.gz`,
+      url: `https://github.com/lovell/libimagequant/archive/${commit}.tar.gz`,
+    };
+  },
   lcms: (version) => ({
     fileName: `lcms2-${version}.tar.gz`,
     url: `https://github.com/mm2/Little-CMS/releases/download/lcms${version}/lcms2-${version}.tar.gz`,
