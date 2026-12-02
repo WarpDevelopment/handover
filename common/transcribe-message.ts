@@ -1,0 +1,12 @@
+/** Shown when the bundled voice model is not on disk, so narration cannot be transcribed. */
+export const MODEL_MISSING_MESSAGE =
+  "The voice model is missing from this install, so narration cannot be transcribed.";
+
+export const GENERIC_TRANSCRIBE_ERROR = "Could not transcribe this recording.";
+
+/** The text to show for a failed transcribe call. An explicit error wins; a missing model gets its own text. */
+export function transcribeFailureText(result: { error?: string; outcome?: string }): string {
+  if (result.error) return result.error;
+  if (result.outcome === "model-missing") return MODEL_MISSING_MESSAGE;
+  return GENERIC_TRANSCRIBE_ERROR;
+}

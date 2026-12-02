@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { NarrationStatus, SessionSummary } from "../common/ipc";
 import { narrationResultLabel } from "../common/narration";
+import { transcribeFailureText } from "../common/transcribe-message";
 import { formatBytes, formatDur, formatWhen } from "./format";
 import { StepReview } from "./StepReview";
 
@@ -249,7 +250,7 @@ function SessionDetail({
   const transcribe = useCallback(async () => {
     setError(null);
     const res = await window.handover.transcribeNarration(summary.id);
-    if (!res.ok) setError(res.error ?? "Could not transcribe this recording.");
+    if (!res.ok) setError(transcribeFailureText(res));
     await onChanged();
   }, [summary.id, onChanged]);
 

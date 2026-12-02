@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  MODEL_MISSING_ERROR,
   NO_NARRATION_ERROR,
   shouldWarnCachedTranscriptionFailure,
   transcribeIfCachedWith,
@@ -29,6 +30,29 @@ test("the call site: a session with no audio.json logs no warning, a real failur
   assert.deepEqual(await runWith({ ok: false, error: "Could not read narration metadata: boom" }), [
     ["cached narration transcription failed:", "Could not read narration metadata: boom"],
   ]);
+});
+
+test("a missing model after a recording logs one warning naming the model folder", async () => {
+  const warnings: unknown[][] = [];
+  let called = false;
+  await transcribeIfCachedWith(
+    {
+      modelCached: () => false,
+      modelDir: () => "/app/resources/models",
+      isValidSessionId: () => true,
+      transcribe: async () => { called = true; return { ok: true }; },
+      warn: (...args) => warnings.push(args),
+    },
+    "/sessions/20261124-143433",
+  );
+  assert.equal(called, false);
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0].join(" ")), /\/app\/resources\/models/);
+});
+
+test("a model-missing result from the transcriber carries the clear error text", () => {
+  assert.match(MODEL_MISSING_ERROR("/m"), /voice model is missing/);
+  assert.match(MODEL_MISSING_ERROR("/m"), /\/m/);
 });
 
 test("the call site does nothing when the model is not cached or the id is invalid", async () => {

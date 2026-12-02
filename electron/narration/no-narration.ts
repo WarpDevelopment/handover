@@ -1,8 +1,15 @@
+import { MODEL_MISSING_MESSAGE } from "../../common/transcribe-message";
+
 /**
  * A recording made with Narrate off has no audio. That is normal, not a
  * failure, so it must not be logged as a warning after every recording.
  */
 export const NO_NARRATION_ERROR = "This recording has no saved narration.";
+
+/** The error text for a missing voice model; names the folder so a tester can see where it looked. */
+export function MODEL_MISSING_ERROR(modelDir: string): string {
+  return `${MODEL_MISSING_MESSAGE} Looked in ${modelDir}.`;
+}
 
 export interface CachedTranscriptionResult {
   ok: boolean;
@@ -12,6 +19,7 @@ export interface CachedTranscriptionResult {
 
 export interface CachedTranscriptionDeps {
   modelCached(): boolean;
+  modelDir?(): string;
   isValidSessionId(id: string): boolean;
   transcribe(id: string): Promise<CachedTranscriptionResult>;
   warn(...args: unknown[]): void;
@@ -22,7 +30,12 @@ export interface CachedTranscriptionDeps {
  * real failure. `dir` is the session folder; its name is the session id.
  */
 export async function transcribeIfCachedWith(deps: CachedTranscriptionDeps, dir: string): Promise<void> {
-  if (!deps.modelCached()) return;
+  if (!deps.modelCached()) {
+    deps.warn(
+      `voice model missing${deps.modelDir ? ` at ${deps.modelDir()}` : ""}: narration was not transcribed after the recording`,
+    );
+    return;
+  }
   const id = dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
   if (!deps.isValidSessionId(id)) return;
   const result = await deps.transcribe(id);
