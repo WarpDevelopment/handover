@@ -23,9 +23,9 @@ import type { SessionMeta } from "../../common/types";
 import { createLogger } from "../logger";
 import { isValidSessionId, sessionDir } from "../recorder/session-store";
 import { shouldTranscribeBeforeAnalyze } from "./analyze-gate";
-import { NO_NARRATION_ERROR, transcribeIfCachedWith } from "./no-narration";
+import { MODEL_MISSING_ERROR, NO_NARRATION_ERROR, transcribeIfCachedWith } from "./no-narration";
 import { mergeQuality, transcribeNarration } from "./transcribe";
-import { getAsrPipeline, isNarrationModelCached } from "./whisper";
+import { getAsrPipeline, isNarrationModelCached, narrationModelCacheDir } from "./whisper";
 
 const log = createLogger("Narration");
 
@@ -163,6 +163,8 @@ export class NarrationManager {
     await transcribeIfCachedWith(
       {
         modelCached: isNarrationModelCached,
+        modelDir: narrationModelCacheDir,
+        hasAudio: (sessionDir) => hasAudioToTranscribe(path.join(sessionDir, "audio.json")),
         isValidSessionId,
         transcribe: (id) => this.transcribeSessionWithDownload(id),
         warn: (...args) => log.warn(...args),
@@ -243,7 +245,9 @@ export class NarrationManager {
         activeSessionId: null,
         error: null,
       });
-      return { ok: false, outcome: "model-missing" };
+      const modelDir = narrationModelCacheDir();
+      log.warn(`voice model missing at ${modelDir}: cannot transcribe ${sessionId}`);
+      return { ok: false, outcome: "model-missing", error: MODEL_MISSING_ERROR(modelDir) };
     }
 
     try {
