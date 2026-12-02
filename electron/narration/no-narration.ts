@@ -20,6 +20,8 @@ export interface CachedTranscriptionResult {
 export interface CachedTranscriptionDeps {
   modelCached(): boolean;
   modelDir?(): string;
+  /** True when the session folder has narration audio to transcribe (audio.json lists segments). */
+  hasAudio(dir: string): boolean;
   isValidSessionId(id: string): boolean;
   transcribe(id: string): Promise<CachedTranscriptionResult>;
   warn(...args: unknown[]): void;
@@ -30,14 +32,17 @@ export interface CachedTranscriptionDeps {
  * real failure. `dir` is the session folder; its name is the session id.
  */
 export async function transcribeIfCachedWith(deps: CachedTranscriptionDeps, dir: string): Promise<void> {
-  if (!deps.modelCached()) {
-    deps.warn(
-      `voice model missing${deps.modelDir ? ` at ${deps.modelDir()}` : ""}: narration was not transcribed after the recording`,
-    );
-    return;
-  }
   const id = dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
   if (!deps.isValidSessionId(id)) return;
+  if (!deps.modelCached()) {
+    // Only a session with narration to transcribe is worth a warning; Narrate-off recordings stay quiet.
+    if (deps.hasAudio(dir)) {
+      deps.warn(
+        `voice model missing${deps.modelDir ? ` at ${deps.modelDir()}` : ""}: narration was not transcribed after the recording`,
+      );
+    }
+    return;
+  }
   const result = await deps.transcribe(id);
   if (shouldWarnCachedTranscriptionFailure(result)) {
     deps.warn("cached narration transcription failed:", result.error);

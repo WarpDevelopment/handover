@@ -14,6 +14,7 @@ async function runWith(result: CachedTranscriptionResult, modelCached = true): P
   await transcribeIfCachedWith(
     {
       modelCached: () => modelCached,
+      hasAudio: () => true,
       isValidSessionId: () => true,
       transcribe: async () => result,
       warn: (...args) => warnings.push(args),
@@ -32,22 +33,33 @@ test("the call site: a session with no audio.json logs no warning, a real failur
   ]);
 });
 
-test("a missing model after a recording logs one warning naming the model folder", async () => {
+async function missingModelRun(hasAudio: boolean, validId = true): Promise<{ warnings: unknown[][]; called: boolean }> {
   const warnings: unknown[][] = [];
   let called = false;
   await transcribeIfCachedWith(
     {
       modelCached: () => false,
       modelDir: () => "/app/resources/models",
-      isValidSessionId: () => true,
+      hasAudio: () => hasAudio,
+      isValidSessionId: () => validId,
       transcribe: async () => { called = true; return { ok: true }; },
       warn: (...args) => warnings.push(args),
     },
     "/sessions/20261124-143433",
   );
+  return { warnings, called };
+}
+
+test("a session with audio and no model logs one warning naming the model folder", async () => {
+  const { warnings, called } = await missingModelRun(true);
   assert.equal(called, false);
   assert.equal(warnings.length, 1);
   assert.match(String(warnings[0].join(" ")), /\/app\/resources\/models/);
+});
+
+test("a Narrate-off session (no audio) or an invalid id logs nothing when the model is missing", async () => {
+  assert.deepEqual((await missingModelRun(false)).warnings, []);
+  assert.deepEqual((await missingModelRun(true, false)).warnings, []);
 });
 
 test("a model-missing result from the transcriber carries the clear error text", () => {
@@ -55,10 +67,11 @@ test("a model-missing result from the transcriber carries the clear error text",
   assert.match(MODEL_MISSING_ERROR("/m"), /\/m/);
 });
 
-test("the call site does nothing when the model is not cached or the id is invalid", async () => {
+test("the call site never transcribes when the model is not cached or the id is invalid", async () => {
   let called = false;
   const deps = {
     modelCached: () => false,
+    hasAudio: () => true,
     isValidSessionId: () => true,
     transcribe: async () => { called = true; return { ok: true }; },
     warn: () => undefined,

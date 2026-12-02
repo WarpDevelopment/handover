@@ -4,7 +4,10 @@ export const MODEL_MISSING_MESSAGE =
 
 export const GENERIC_TRANSCRIBE_ERROR = "Could not transcribe this recording.";
 
-/** The text to show for a failed transcribe call. An explicit error wins; a missing model gets its own text. */
+/**
+ * The text to show for a failed transcribe call. An explicit error wins. The main process always sets
+ * an error with `model-missing`, so the outcome-only branch is a fallback for a result without one.
+ */
 export function transcribeFailureText(result: { error?: string; outcome?: string }): string {
   if (result.error) return result.error;
   if (result.outcome === "model-missing") return MODEL_MISSING_MESSAGE;

@@ -164,6 +164,7 @@ export class NarrationManager {
       {
         modelCached: isNarrationModelCached,
         modelDir: narrationModelCacheDir,
+        hasAudio: (sessionDir) => hasAudioToTranscribe(path.join(sessionDir, "audio.json")),
         isValidSessionId,
         transcribe: (id) => this.transcribeSessionWithDownload(id),
         warn: (...args) => log.warn(...args),
