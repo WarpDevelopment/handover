@@ -325,6 +325,32 @@ test("commit-identified components resolve to reviewed immutable revisions", () 
   }
 });
 
+test("libimagequant is fetched by reviewed commit, not by the tag that upstream moved", () => {
+  const commit = "ce5fdeb1ccd9db288950faa21fd09c42c0a59bbb";
+  const spec = buildNativeSourceSpecs(nativeVersions, specOptions).find(
+    ({ id }) => id === "sharp-native-imagequant@2.4.1",
+  );
+  assert(spec, "missing sharp-native-imagequant@2.4.1");
+  assert.equal(
+    spec.url,
+    `https://github.com/lovell/libimagequant/archive/${commit}.tar.gz`,
+  );
+  assert.match(spec.fileName, new RegExp(commit), "cache file name must include the commit");
+  assert.doesNotMatch(spec.url, /refs\/tags/);
+  assert.equal(
+    repoPolicy.sourceHashes?.["sharp-native-imagequant@2.4.1"] ??
+      JSON.stringify(repoPolicy).match(/"sharp-native-imagequant@2\.4\.1":\s*"([0-9a-f]{64})"/)?.[1],
+    "99dfd59981afc9af17a3c300ff528b6ca8b1fadd092ab55bd1aafc01bbbd7f78",
+  );
+});
+
+test("a libimagequant version with no reviewed commit is refused instead of using a tag", () => {
+  assert.throws(
+    () => buildNativeSourceSpecs({ ...nativeVersions, imagequant: "2.4.2" }, specOptions),
+    /libimagequant 2\.4\.2 has no reviewed commit/,
+  );
+});
+
 test("commit-identified components fall back to tagged tarballs", () => {
   const sources = buildNativeSourceSpecs(
     { ...nativeVersions, tiff: "4.7.1", uhdr: "1.4.0", mozjpeg: "4.1.5" },
