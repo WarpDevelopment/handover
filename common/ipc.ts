@@ -241,6 +241,12 @@ export interface DebugBundleResult {
   error?: string;
 }
 
+/** Choices the person makes when exporting a recording. */
+export interface ExportPackageOptions {
+  /** Put the narration audio (`audio/segment-NNNN.webm`) in the package. */
+  includeAudio?: boolean;
+}
+
 /** Result of exporting a recording as a Handover tester package. */
 export interface ExportPackageResult {
   ok: boolean;
@@ -492,8 +498,9 @@ export interface HandoverApi {
   /**
    * Export a recording as a Handover tester package: a `.handover` folder and a `.zip` beside the
    * location the user picks in a save dialog. The result reports whether it validated.
+   * `includeAudio` puts the narration audio in the package; it is off unless the person ticks it.
    */
-  exportPackage(sessionId: string): Promise<ExportPackageResult>;
+  exportPackage(sessionId: string, options?: ExportPackageOptions): Promise<ExportPackageResult>;
   /** Open (and focus) the Sessions library window, docked to the recorder. */
   openLibrary(sessionId?: string): Promise<void>;
   /** Close the Sessions library window from within it. */

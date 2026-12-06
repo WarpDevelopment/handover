@@ -10,7 +10,7 @@ Build lanes implement **this** document. Use the full spec only to look up a fie
 - Password fields: when `is_password` (macOS `AXSecureTextField`, UIA `IsPassword`) is true, the element name is kept but no value is read, and the step's before frame gets a blurred rectangle over the field bounds.
 - URLs are reduced to origin plus path. Query and fragment are dropped.
 - Nothing is sent over the network by the app. There is no telemetry, no sign-in, no AI call and no update check.
-- The package carries no audio and no video, only the narration transcript.
+- The package carries no video. By default it also carries no audio, only the narration transcript. The person can tick "Include narration audio" at export for one package. The app then warns that the audio can contain other people's voices (PRV-AUD-03). The option is off again for the next recording.
 - Every window and the README carry the banner "TEST BUILD — use test data only, not real client data".
 
 ## 2. Folder layout
@@ -23,6 +23,8 @@ Build lanes implement **this** document. Use the full spec only to look up a fie
 ├── steps.jsonl           one step per line
 ├── annotations.jsonl     highlights, comments, narration
 ├── gaps.jsonl            pauses and capture problems (may be empty)
+├── audio/                only when "Include narration audio" was ticked
+│   └── segment-0001.webm
 └── media/
     ├── S01_before_full.png
     ├── S01_before_crop.png              800×500 logical px around the target
@@ -46,7 +48,7 @@ All JSON is UTF-8 with sorted keys and LF line endings. `jsonl` files have one o
 | `recording` | `{started_at, ended_at, timezone (IANA), duration_ms, task_ms, explain_ms, paused_ms, step_count}` where `task_ms + explain_ms + paused_ms = duration_ms` |
 | `capture` | `{capabilities: {input_mouse: bool, a11y_hit: bool, capture_backend: string, keyboard: "none"}, helper: {present: bool, version?: string, error?: string}}` |
 | `displays` | `[{display_id: "d0", global_space: "macos_global_points"\|"windows_virtual_px", origin_global: [x,y], size_dpx: [w,h], scale_factor, primary}]` |
-| `media` | `{image_profile: "standard", image_count, format: "png", video_included: false, audio_included: false}` |
+| `media` | `{image_profile: "standard", image_count, format: "png", video_included: false, audio_included}`. `audio_included` is `false` unless the person chose "Include narration audio". When it is `true`, the package holds `audio/segment-NNNN.webm` files, and `files` lists them. The validator rejects a package where the flag and the files disagree. |
 | `privacy` | `{reviewed_by_user: true, reviewed_at, test_build: true}` |
 | `files` | `[{path, sha256, bytes}]` for every file except `manifest.json` and the zip |
 

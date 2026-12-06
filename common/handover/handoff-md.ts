@@ -33,7 +33,13 @@ export const HANDOFF_RULES = `## Rules
 - Times are milliseconds from recording start; the timezone is manifest.recording.timezone.
 `;
 
-export function renderHandoffMd(args: { title: string }): string {
+/** Added to "Read in this order" only when the person included their narration audio. */
+const AUDIO_ITEM = `7. audio/: the person's narration audio (WebM, Opus), included at their request. The
+   transcript of it is the narration in annotations.jsonl; listen only to check a passage the
+   transcript gets wrong, and quote the transcript, not your own hearing, as [user].
+`;
+
+export function renderHandoffMd(args: { title: string; audio?: boolean }): string {
   return `# Handoff: recorded process "${args.title}"
 
 You are reading a recording of one person doing a task on their computer. They reviewed and
@@ -53,7 +59,7 @@ performed and explained, and to produce a process specification that an automati
    media/<step>_before_full*.png for context.
    Coordinates ending in _fpx are in the step's frame space (pixels of *_full.png when it exists);
    crop pixels map back with crop_origin_fpx and crop_scale.
-
+${args.audio ? AUDIO_ITEM : ""}
 ${HANDOFF_RULES}
 ## Produce
 Write process_spec.md next to this package (not inside the package folder), containing:

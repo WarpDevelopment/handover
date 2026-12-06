@@ -208,8 +208,11 @@ export function registerIpc(
 
   ipcMain.handle(
     IPC.exportPackage,
-    async (event, sessionId: string): Promise<ExportPackageResult> => {
+    async (event, sessionId: string, options?: unknown): Promise<ExportPackageResult> => {
       if (!isLibrarySender(event.sender)) return unavailable;
+      // Only an explicit `includeAudio: true` from the renderer adds audio to the package.
+      const includeAudio =
+        typeof options === "object" && options !== null && (options as { includeAudio?: unknown }).includeAudio === true;
       if (!isValidSessionId(sessionId)) return { ok: false, error: "Unknown session." };
       const blocked = await exportBlockedReason(sessionId, {
         isRecording: (id) => recorder.status().sessionId === id,
@@ -231,6 +234,7 @@ export function registerIpc(
         destZip: picked.filePath,
         packageId,
         toolVersion: app.getVersion(),
+        includeAudio,
       });
       if (result.zip) shell.showItemInFolder(result.zip);
       if (!result.ok) log.warn("package export problem:", result.error, result.validationErrors ?? "");

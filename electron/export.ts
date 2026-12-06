@@ -34,6 +34,8 @@ export interface ExportOptions {
   timezone?: string;
   /** Use this package id instead of making one (the save dialog already showed the name built from it). */
   packageId?: string;
+  /** Put the session's narration audio in the package (`audio/`). Off unless the person chose it. */
+  includeAudio?: boolean;
   /** Injected for tests; defaults to {@link validatePackage}. */
   validate?: typeof validatePackage;
   /** Injected for tests. */
@@ -161,7 +163,7 @@ export async function exportPackage(opts: ExportOptions): Promise<ExportResult> 
       environment: currentEnvironment(),
       helper: opts.helper ?? { present: false },
       captureBackend: opts.captureBackend ?? "electron-desktop-capturer",
-    });
+    }, { includeAudio: opts.includeAudio === true });
     // The transcript is part of the package. If the bytes used for this build are not the ones the
     // user reviewed, refuse (the check in the IPC and this read are separate moments).
     const marker = await readReviewedMarker(opts.sessionDir);

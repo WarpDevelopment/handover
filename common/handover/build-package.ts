@@ -1207,7 +1207,10 @@ export async function buildPackageDetailed(
       gaps,
     }),
   );
-  put("CLAUDE_HANDOFF.md", renderHandoffMd({ title }));
+  // Narration audio only when the person chose to include it at export (session.audio is then set).
+  const audioFiles = session.audio ?? [];
+  for (const a of audioFiles) put(a.path, a.bytes);
+  put("CLAUDE_HANDOFF.md", renderHandoffMd({ title, audio: audioFiles.length > 0 }));
   put(
     "README.txt",
     `${TEST_BUILD_BANNER}\n\nHandover package ${ctx.package_id}\nStart here: CLAUDE_HANDOFF.md\n`,
@@ -1270,7 +1273,7 @@ export async function buildPackageDetailed(
       image_count: imageCount,
       format: "png",
       video_included: false,
-      audio_included: false,
+      audio_included: audioFiles.length > 0,
     },
     privacy: { reviewed_by_user: true, reviewed_at: ctx.reviewed_at ?? ctx.exported_at, test_build: true },
     files: fileEntries,

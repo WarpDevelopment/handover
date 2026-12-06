@@ -348,7 +348,7 @@
             "image_count": { "type": "integer", "minimum": 0 },
             "format": { "const": "png" },
             "video_included": { "const": false },
-            "audio_included": { "const": false }
+            "audio_included": { "type": "boolean" }
           }
         },
         "privacy": {

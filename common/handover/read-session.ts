@@ -60,6 +60,27 @@ function mergeProcess(meta: SessionMeta, raw: string | null): ProcessInfo {
   };
 }
 
+/**
+ * The narration audio segments listed in `audio.json`, as package paths and bytes. A segment
+ * whose file is missing is skipped; a path that leaves the session's `audio/` folder is ignored.
+ */
+export async function readSessionAudio(dir: string): Promise<{ path: string; bytes: Uint8Array }[]> {
+  const raw = await readOptional(path.join(dir, "audio.json"));
+  if (!raw) return [];
+  const segments = (JSON.parse(raw) as { segments?: { file?: unknown }[] }).segments ?? [];
+  const out: { path: string; bytes: Uint8Array }[] = [];
+  for (const segment of segments) {
+    const file = segment.file;
+    if (typeof file !== "string" || !/^audio\/[A-Za-z0-9._-]+\.webm$/.test(file)) continue;
+    try {
+      out.push({ path: file, bytes: await readFile(path.join(dir, file)) });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+  }
+  return out;
+}
+
 export async function readSessionInput(
   dir: string,
   extras: {
@@ -67,6 +88,7 @@ export async function readSessionInput(
     helper: HelperStatus;
     captureBackend: string;
   },
+  options: { includeAudio?: boolean } = {},
 ): Promise<{ session: SessionInput; edits: Edit[]; narrationSha256: string }> {
   const meta = JSON.parse(await readFile(path.join(dir, "session.json"), "utf8")) as SessionMeta;
   const eventsRaw = (await readOptional(path.join(dir, "events.jsonl"))) ?? "";
@@ -102,8 +124,19 @@ export async function readSessionInput(
   // The helper status saved when the recording stopped wins over the caller's fallback.
   const helperRaw = await readOptional(path.join(dir, HELPER_FILE));
   const helper = helperRaw ? parseHelperStatus(helperRaw) : extras.helper;
+  const audio = options.includeAudio ? await readSessionAudio(dir) : [];
   return {
-    session: { meta, events, shots, files, narration, process, ...extras, helper },
+    session: {
+      meta,
+      events,
+      shots,
+      files,
+      narration,
+      process,
+      ...extras,
+      helper,
+      ...(audio.length > 0 ? { audio } : {}),
+    },
     edits,
     narrationSha256,
   };

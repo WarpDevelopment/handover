@@ -59,6 +59,11 @@ export interface SessionInput {
   helper: HelperStatus;
   /** e.g. `electron-desktop-capturer`. */
   captureBackend: string;
+  /**
+   * Narration audio files (`audio/segment-NNNN.webm`) to put in the package. Present only when the
+   * person chose "Include narration audio" at export; otherwise the package has no audio.
+   */
+  audio?: { path: string; bytes: Uint8Array }[];
 }
 
 /** The values that make the export deterministic. */
