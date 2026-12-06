@@ -7,6 +7,8 @@ import {
   captureErrorName,
   discardedSegmentWarning,
   fallbackNotice,
+  keepSegmentAfterCaptureError,
+  keptSegmentNotice,
   microphoneErrorMessage,
   narrateBlockedMessage,
   NO_AUDIO_AFTER_MS,
@@ -228,4 +230,21 @@ test("item 9: Windows status 'denied' blocks Narrate before the probe", () => {
   assert.equal(narrateBlockedMessage("win32", "granted"), null);
   assert.equal(narrateBlockedMessage("win32", null), null);
   assert.equal(narrateBlockedMessage("darwin", "denied"), null);
+});
+
+// Tester round 2, 4 Dec: a USB microphone disconnected 27 s into a recording and the
+// segment that already held 27 s of speech (80 KB, peak 0 dB) was deleted.
+test("a capture error after audio was written keeps the segment", () => {
+  assert.equal(keepSegmentAfterCaptureError({ bytes: 80_190 }), true);
+});
+
+test("a capture error before any audio arrived still discards the empty segment", () => {
+  assert.equal(keepSegmentAfterCaptureError({ bytes: 0 }), false);
+});
+
+test("a kept segment says in the log why it ended early", () => {
+  assert.equal(
+    keptSegmentNotice({ id: "segment-0001", bytes: 80_190, error: "The microphone disconnected." }),
+    "kept partial microphone segment: segment-0001 bytes=80190 (The microphone disconnected.)",
+  );
 });

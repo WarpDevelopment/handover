@@ -46,6 +46,8 @@ import {
   captureErrorName,
   discardedSegmentWarning,
   fallbackNotice,
+  keepSegmentAfterCaptureError,
+  keptSegmentNotice,
   microphoneErrorMessage,
   narrateBlockedMessage,
   NO_AUDIO_AFTER_MS,
@@ -955,7 +957,10 @@ export class AudioRecorder {
       active.startedReject = null;
       return;
     }
-    this.finishUnexpected(active, reason, true);
+    // The chunks written before the error are kept; only an empty segment is discarded.
+    const keep = keepSegmentAfterCaptureError(active);
+    if (keep) log.warn(keptSegmentNotice({ id: active.id, bytes: active.bytes, error: reason }));
+    this.finishUnexpected(active, reason, !keep);
   };
 
   private readonly onDevices = (event: IpcMainEvent, rawDevices: unknown) => {

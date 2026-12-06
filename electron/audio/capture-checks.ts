@@ -57,6 +57,20 @@ export function discardedSegmentWarning(segment: {
 }
 
 /**
+ * A capture error after the segment started (for example the microphone disconnected) ends
+ * the segment. The chunks already written are a valid WebM stream, so keep them whenever any
+ * arrived: deleting them loses everything the person said before the error.
+ */
+export function keepSegmentAfterCaptureError(segment: { bytes: number }): boolean {
+  return segment.bytes > 0;
+}
+
+/** The WARN line for a segment kept after a capture error ended it early. */
+export function keptSegmentNotice(segment: { id: string; bytes: number; error: string }): string {
+  return `kept partial microphone segment: ${segment.id} bytes=${segment.bytes} (${segment.error})`;
+}
+
+/**
  * The session's `audio.json`, or null when none should be written. When the
  * microphone was tried and no segment survived, a marker with no segments is
  * kept so the session does not look like one recorded with Narrate off.
