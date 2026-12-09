@@ -681,6 +681,69 @@ test("the builder handles every shared event type: displays, pointer.click, anno
   assert.equal(JSON.parse(text(files, "manifest.json")).recording.step_count, 0);
 });
 
+test("TC-07: narration in a recording with no steps still appears in PROCESS.md", async () => {
+  const { session } = await load();
+  const noSteps: SessionInput = {
+    ...session,
+    events: session.events.filter((e) => e.type === "session.start" || e.type === "session.stop"),
+    narration: [
+      { atMs: 2000, endMs: 4500, text: "First I open the client list." },
+      { atMs: 61000, endMs: 64000, text: "Then I check the signed date." },
+    ],
+    shots: [],
+    files: new Map(),
+  };
+  const files = await buildPackage(noSteps, [], CTX);
+  const dir = await mkdtemp(path.join(os.tmpdir(), "handover-tc07-"));
+  try {
+    await writeTo(dir, files);
+    assert.deepEqual((await validatePackage(dir)).errors, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  const ann = text(files, "annotations.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(ann.length, 2);
+  assert.ok(ann.every((a) => a.kind === "narration" && a.step_ids.length === 0), "precondition: narration is unlinked");
+  const md = text(files, "PROCESS.md");
+  const section = md.slice(md.indexOf("## Narration not linked to a step"));
+  assert.ok(md.includes("## Narration not linked to a step"), "PROCESS.md has the unlinked-narration section");
+  assert.ok(section.includes(`- At 2.0 s: "First I open the client list." \`[narration, ${ann[0].annotation_id}]\``));
+  assert.ok(section.includes(`- At 1 min 1 s: "Then I check the signed date." \`[narration, ${ann[1].annotation_id}]\``));
+  assert.ok(md.indexOf("## Narration not linked to a step") < md.indexOf("## What the recorder could not see"));
+});
+
+test("unlinked narration in a recording with steps is listed; linked narration stays on its step", async () => {
+  const { session } = await load();
+  // A step's window starts 3 s before it and runs to the next step (the last one to the session end),
+  // so only narration more than 3 s before the first step is unlinked. One click at 10 s; speech at 1-3 s.
+  const click = session.events.find((e) => e.type === "pointer.click")!;
+  const oneStep: SessionInput = {
+    ...session,
+    events: [
+      ...session.events.filter((e) => e.type === "session.start" || e.type === "displays"),
+      { ...click, t: 10000, epoch: click.epoch + 7000 },
+      session.events.find((e) => e.type === "session.stop")!,
+    ],
+    narration: [
+      { atMs: 1000, endMs: 3000, text: "Before I start, some context." },
+      { atMs: 9500, endMs: 11000, text: "Now I save the file" },
+    ],
+    shots: [],
+    files: new Map(),
+  };
+  const files = await buildPackage(oneStep, [], CTX);
+  const ann = text(files, "annotations.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+  const early = ann.find((a) => a.kind === "narration" && a.text.text === "Before I start, some context.");
+  assert.ok(early, "the early segment is in annotations.jsonl");
+  assert.deepEqual(early.step_ids, [], "precondition: the early segment is unlinked");
+  assert.ok(ann.some((a) => a.kind === "narration" && a.step_ids.length > 0), "precondition: some narration is linked");
+  const md = text(files, "PROCESS.md");
+  assert.ok(md.includes(`- At 1.0 s: "Before I start, some context." \`[narration, ${early.annotation_id}]\``));
+  for (const a of ann.filter((x) => x.kind === "narration" && x.step_ids.length > 0)) {
+    assert.equal(md.split(`[narration, ${a.annotation_id}]`).length - 1, 1, `${a.annotation_id} appears once, on its step`);
+  }
+});
+
 test("no keyboard, value or clipboard text reaches the package", async () => {
   const { session } = await load();
   const hostile: SessionInput = {

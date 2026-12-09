@@ -169,6 +169,21 @@ export function renderProcessMd(d: ProcessMdData): string {
     noticesAfter(step.step_id);
   }
 
+  // Narration that no step shows (spoken before the first step's window, or in a recording with no
+  // steps). Without this section the speech is only in annotations.jsonl and PROCESS.md loses it (TC-07).
+  const shown = new Set(d.steps.flatMap((s) => s.annotation_ids));
+  const unlinked = d.annotations
+    .filter((a): a is Extract<AnnotationRecord, { kind: "narration" }> => a.kind === "narration")
+    .filter((a) => !shown.has(a.annotation_id))
+    .sort((a, b) => a.t_ms - b.t_ms);
+  if (unlinked.length > 0) {
+    lines.push("");
+    lines.push("## Narration not linked to a step");
+    for (const a of unlinked) {
+      lines.push(`- At ${formatDuration(a.t_ms)}: "${textOf(a.text)}" \`[narration, ${a.annotation_id}]\``);
+    }
+  }
+
   lines.push("");
   lines.push("## What the recorder could not see");
   const unseen: string[] = [];

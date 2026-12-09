@@ -129,7 +129,7 @@ Highlight render (fixed): rect and arrow 3 px `#E5484D`, arrow with a 12 px fill
 - **Timing.** Explain steps are ordered by time like any other step. Their time counts in `explain_ms`, not in `task_ms`.
 - **In PROCESS.md** the step shows `evidence explain`, and its Where line is `<app.name> › <window title> (explain)`.
 
-A narration segment attaches to the step whose `[t_start_ms − 3 s, t_end_ms + 1 s]` window it overlaps most; `anchor_confidence < 0.6` when it overlaps more than one step.
+A narration segment attaches to the step whose `[t_start_ms − 3 s, t_end_ms + 1 s]` window it overlaps most; `anchor_confidence < 0.6` when it overlaps more than one step. A segment that overlaps no step keeps `step_ids: []`, and PROCESS.md lists it under "Narration not linked to a step".
 
 ### 4.5 `gaps.jsonl`
 `{gap_id: "gap_0001", t_start_ms, t_end_ms, reason, after_step?, before_step?}` with reason ∈ `user_paused`, `helper_restart`, `capture_lost`, `permission_lost`, `elevated_window` (an administrator window was in front; optional `process` names it). Freeze time is not a gap; it is `explain_ms`.
@@ -153,6 +153,9 @@ Rendered by deterministic code from the package data (no model), following `pack
 - Note (comment): "<text>" `[user, ann_…]`        one line per comment not used as why
 - Narration: "<text>" `[narration, ann_…]`        one line per narration segment on the step
 - Images: <before full>, <before full annotated>, <before crop>, <after full>
+
+## Narration not linked to a step                    only when at least one narration segment is on no step
+- At <t_ms as a duration>: "<text>" `[narration, ann_…]`        in time order
 
 ## What the recorder could not see
 - <gap_id> (<after_step|start> → <before_step|end>): <reason phrase>, <duration>.
