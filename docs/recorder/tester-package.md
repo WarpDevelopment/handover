@@ -10,7 +10,7 @@ Build lanes implement **this** document. Use the full spec only to look up a fie
 - Password fields: when `is_password` (macOS `AXSecureTextField`, UIA `IsPassword`) is true, the element name is kept but no value is read, and the step's before frame gets a blurred rectangle over the field bounds.
 - URLs are reduced to origin plus path. Query and fragment are dropped.
 - Nothing is sent over the network by the app. There is no telemetry, no sign-in, no AI call and no update check.
-- The package carries no video. By default it also carries no audio, only the narration transcript. The person can tick "Include narration audio" at export for one package. The app then warns that the audio can contain other people's voices (PRV-AUD-03). The option is off again for the next recording.
+- The package carries no video. By default it also carries no audio, only the narration transcript. The person can tick "Include narration audio" at export for one package. The app then warns that the audio can contain other people's voices (PRV-AUD-03). The option is off again for the next recording. The package never holds the audio as recorded. The export decodes each segment, silences paused time and the speech of deleted steps, and writes 16 kHz mono WAV (§3, `media.audio`).
 - Every window and the README carry the banner "TEST BUILD — use test data only, not real client data".
 
 ## 2. Folder layout
@@ -48,7 +48,7 @@ All JSON is UTF-8 with sorted keys and LF line endings. `jsonl` files have one o
 | `recording` | `{started_at, ended_at, timezone (IANA), duration_ms, task_ms, explain_ms, paused_ms, step_count}` where `task_ms + explain_ms + paused_ms = duration_ms` |
 | `capture` | `{capabilities: {input_mouse: bool, a11y_hit: bool, capture_backend: string, keyboard: "none"}, helper: {present: bool, version?: string, error?: string}}` |
 | `displays` | `[{display_id: "d0", global_space: "macos_global_points"\|"windows_virtual_px", origin_global: [x,y], size_dpx: [w,h], scale_factor, primary}]` |
-| `media` | `{image_profile: "standard", image_count, format: "png", video_included: false, audio_included}`. `audio_included` is `false` unless the person chose "Include narration audio". When it is `true`, the package holds `audio/segment-NNNN.webm` files, and `files` lists them. The validator rejects a package where the flag and the files disagree. |
+| `media` | `{image_profile: "standard", image_count, format: "png", video_included: false, audio_included}`. `audio_included` is `false` unless the person chose "Include narration audio". When it is `true`, the package holds `audio/segment-NNNN.wav` files (16-bit PCM, 16 kHz, mono), `files` lists them, and `media.audio` is `{format: "wav", sample_rate_hz: 16000, channels: 1, segments: [{path, t_start_ms, t_end_ms}], silenced: [{t_start_ms, t_end_ms}]}`. `segments` places each file on the recording timeline (file second 0 is `t_start_ms`). `silenced` lists the spans set to zero: every `user_paused` gap, and every narration segment the package left out (spoken during a pause, or on a deleted step), each padded by 250 ms and merged. Narration that overlaps a pause is also left out of `annotations.jsonl`. When the session has audio but no decoder can silence it, the export fails and writes nothing. The validator rejects a package where the flag, `media.audio` and the files disagree. |
 | `privacy` | `{reviewed_by_user: true, reviewed_at, test_build: true}` |
 | `files` | `[{path, sha256, bytes}]` for every file except `manifest.json` and the zip |
 

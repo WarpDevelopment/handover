@@ -10,6 +10,7 @@ import path from "node:path";
 
 import { ZipArchive } from "archiver";
 
+import { renderSilencedWav } from "../common/handover/audio-redact";
 import { buildPackage, packageFolderName } from "../common/handover/build-package";
 import { isoWithOffset, ulid } from "../common/handover/canonical";
 import { readSessionInput } from "../common/handover/read-session";
@@ -36,6 +37,12 @@ export interface ExportOptions {
   packageId?: string;
   /** Put the session's narration audio in the package (`audio/`). Off unless the person chose it. */
   includeAudio?: boolean;
+  /**
+   * Decodes a recorded audio file to mono 16 kHz samples (electron/audio/decode.ts in the app).
+   * Required when `includeAudio` is set and the session has audio: without it the export fails
+   * rather than put unsilenced audio in the package.
+   */
+  decodeAudio?: (file: string) => Promise<Float32Array>;
   /** Injected for tests; defaults to {@link validatePackage}. */
   validate?: typeof validatePackage;
   /** Injected for tests. */
@@ -181,6 +188,20 @@ export async function exportPackage(opts: ExportOptions): Promise<ExportResult> 
       tool_version: opts.toolVersion,
       ...(marker ? { reviewed_at: marker.reviewed_at } : {}),
     };
+    if (session.audio && session.audio.length > 0) {
+      const decode = opts.decodeAudio;
+      if (!decode) throw new Error("Narration audio was requested but no audio decoder is available.");
+      ctx.renderAudio = async (segment, silence) => {
+        try {
+          return await renderSilencedWav(() => decode(segment.source), silence);
+        } catch (err) {
+          throw new Error(
+            `Could not prepare the narration audio (${segment.name}): ${err instanceof Error ? err.message : String(err)}. ` +
+              "Export again without \"Include narration audio\".",
+          );
+        }
+      };
+    }
     const files = await buildPackage(session, edits, ctx);
 
     const folderName = packageFolderName(session.process.title, ctx.package_id);

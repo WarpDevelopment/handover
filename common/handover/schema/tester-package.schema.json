@@ -348,7 +348,40 @@
             "image_count": { "type": "integer", "minimum": 0 },
             "format": { "const": "png" },
             "video_included": { "const": false },
-            "audio_included": { "type": "boolean" }
+            "audio_included": { "type": "boolean" },
+            "audio": {
+              "type": "object",
+              "required": ["format", "sample_rate_hz", "channels", "segments", "silenced"],
+              "properties": {
+                "format": { "const": "wav" },
+                "sample_rate_hz": { "type": "integer", "minimum": 1 },
+                "channels": { "const": 1 },
+                "segments": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["path", "t_start_ms", "t_end_ms"],
+                    "properties": {
+                      "path": { "type": "string", "pattern": "^audio/[A-Za-z0-9._-]+\\.wav$" },
+                      "t_start_ms": { "type": "integer" },
+                      "t_end_ms": { "type": "integer" }
+                    }
+                  }
+                },
+                "silenced": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["t_start_ms", "t_end_ms"],
+                    "properties": {
+                      "t_start_ms": { "type": "integer", "minimum": 0 },
+                      "t_end_ms": { "type": "integer", "minimum": 0 }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "privacy": {

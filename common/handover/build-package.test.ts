@@ -761,3 +761,71 @@ test("no keyboard, value or clipboard text reaches the package", async () => {
     assert.ok(!body.includes("TOPSECRET"), `${p} has no clipboard or command text`);
   }
 });
+
+// --- Narration audio: what the person left out must not stay audible ---
+
+/** A renderAudio that records the silence it was asked for and returns a tiny stand-in file. */
+function recordingRenderer() {
+  const calls: { name: string; silence: { start: number; end: number }[] }[] = [];
+  const renderAudio: NonNullable<BuildContext["renderAudio"]> = async (seg, silence) => {
+    calls.push({ name: seg.name, silence: silence.map((s) => ({ ...s })) });
+    return new Uint8Array([82, 73, 70, 70]);
+  };
+  return { calls, renderAudio };
+}
+
+const WHOLE_SESSION_AUDIO = [{ name: "segment-0001", source: "/nowhere/segment-0001.webm", tStartMs: 0, tEndMs: 20000 }];
+
+test("speech during a pause leaves the transcript, and the pause is silenced in the audio", async () => {
+  const { session, edits } = await load();
+  // The fixture pauses from 13 s to 15 s.
+  const withPausedSpeech: SessionInput = {
+    ...session,
+    narration: [...session.narration, { atMs: 14000, endMs: 16000, text: "my bank PIN is 1234" }],
+    audio: WHOLE_SESSION_AUDIO,
+  };
+  const r = recordingRenderer();
+  const files = await buildPackage(withPausedSpeech, edits, { ...CTX, renderAudio: r.renderAudio });
+  assert.ok(!text(files, "annotations.jsonl").includes("PIN"), "the paused speech is not in annotations.jsonl");
+  assert.ok(!text(files, "PROCESS.md").includes("PIN"), "nor in PROCESS.md");
+  // Pause 13-15 s and the speech 14-16 s, each padded by 250 ms, merge into one span.
+  assert.deepEqual(r.calls, [{ name: "segment-0001", silence: [{ start: 12750, end: 16250 }] }]);
+  const manifest = JSON.parse(text(files, "manifest.json"));
+  assert.deepEqual(manifest.media.audio.silenced, [{ t_start_ms: 12750, t_end_ms: 16250 }]);
+  assert.deepEqual(manifest.media.audio.segments, [{ path: "audio/segment-0001.wav", t_start_ms: 0, t_end_ms: 20000 }]);
+});
+
+test("a deleted step's narration is silenced in the audio, and silence is given in segment time", async () => {
+  const { session, edits } = await load();
+  const plain = await buildPackage(session, edits, CTX);
+  const ann = text(plain, "annotations.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+  const spoken = ann.find((a) => a.kind === "narration");
+  assert.ok(spoken && spoken.step_ids.length === 1, "precondition: the fixture's narration is on one step");
+  const r = recordingRenderer();
+  // A second segment that starts at 2 s: its silence must be relative to its own start.
+  const files = await buildPackage(
+    { ...session, audio: [{ name: "segment-0002", source: "/nowhere/b.webm", tStartMs: 2000, tEndMs: 20000 }] },
+    [...edits, { edit_id: "eDel", at: "t", op: "delete_step", step_id: spoken.step_ids[0] }],
+    { ...CTX, renderAudio: r.renderAudio },
+  );
+  assert.ok(!text(files, "annotations.jsonl").includes(spoken.text.text), "the narration left with its step");
+  const s = spoken.t_ms - 250 - 2000;
+  const e = spoken.t_end_ms + 250 - 2000;
+  assert.deepEqual(r.calls[0].silence, [
+    { start: s, end: e },
+    { start: 12750 - 2000, end: 15250 - 2000 },
+  ]);
+});
+
+test("audio without a renderer is refused; without a transcript the handoff says so", async () => {
+  const { session, edits } = await load();
+  await assert.rejects(() => buildPackage({ ...session, audio: WHOLE_SESSION_AUDIO }, edits, CTX), /cannot silence it/);
+  const r = recordingRenderer();
+  const files = await buildPackage({ ...session, narration: [], audio: WHOLE_SESSION_AUDIO }, edits, {
+    ...CTX,
+    renderAudio: r.renderAudio,
+  });
+  const handoff = text(files, "CLAUDE_HANDOFF.md");
+  assert.match(handoff, /package has no transcript of it/);
+  assert.doesNotMatch(handoff, /transcript of it is the narration/);
+});

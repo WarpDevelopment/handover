@@ -350,6 +350,7 @@ const SavedGlyph = () => (
  * Exports a recording as a Handover package (a folder and a zip) and reports whether it validated.
  * When the recording has narration audio, a checkbox lets the person put that audio in the package.
  * It is off by default and resets for each recording (privacy: the audio can hold other voices).
+ * The export silences paused time and the speech of deleted steps (build-package.ts).
  */
 function ExportPackageButton({
   sessionId,
@@ -394,7 +395,10 @@ function ExportPackageButton({
       {hasAudio && (
         <label
           className="export-audio-opt"
-          title="The audio can contain other people's voices. Include it only if everyone heard agreed."
+          title={
+            "Paused time and the speech of steps you deleted are silenced. " +
+            "Everything else you or others said is in the audio. Include it only if everyone heard agreed."
+          }
         >
           <input
             type="checkbox"
@@ -407,7 +411,7 @@ function ExportPackageButton({
       )}
       {hasAudio && includeAudio && (
         <span className="debug-dl-note" role="note">
-          Audio can contain other people's voices.
+          Paused time and deleted steps are silenced. Other voices are not.
         </span>
       )}
       <button

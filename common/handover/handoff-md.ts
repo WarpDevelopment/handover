@@ -33,13 +33,27 @@ export const HANDOFF_RULES = `## Rules
 - Times are milliseconds from recording start; the timezone is manifest.recording.timezone.
 `;
 
-/** Added to "Read in this order" only when the person included their narration audio. */
-const AUDIO_ITEM = `7. audio/: the person's narration audio (WebM, Opus), included at their request. The
+/**
+ * Added to "Read in this order" only when the person included their narration audio. The
+ * transcript sentence depends on whether the package has any narration text: audio can be
+ * exported before transcription finished, or when it found no speech.
+ */
+function audioItem(transcript: boolean): string {
+  const use = transcript
+    ? `The
    transcript of it is the narration in annotations.jsonl; listen only to check a passage the
-   transcript gets wrong, and quote the transcript, not your own hearing, as [user].
+   transcript gets wrong, and quote the transcript, not your own hearing, as [user].`
+    : `This
+   package has no transcript of it. What you take from listening is [user] only if you quote
+   the words; say that you transcribed them yourself.`;
+  return `7. audio/: the person's narration audio (WAV, 16 kHz mono), included at their request. ${use}
+   manifest.media.audio.segments gives each file's place on the recording timeline (file second 0
+   is t_start_ms). Spans in manifest.media.audio.silenced are silent on purpose: time the person
+   paused, and speech left out of the package. Do not guess what was said there.
 `;
+}
 
-export function renderHandoffMd(args: { title: string; audio?: boolean }): string {
+export function renderHandoffMd(args: { title: string; audio?: boolean; transcript?: boolean }): string {
   return `# Handoff: recorded process "${args.title}"
 
 You are reading a recording of one person doing a task on their computer. They reviewed and
@@ -59,7 +73,7 @@ performed and explained, and to produce a process specification that an automati
    media/<step>_before_full*.png for context.
    Coordinates ending in _fpx are in the step's frame space (pixels of *_full.png when it exists);
    crop pixels map back with crop_origin_fpx and crop_scale.
-${args.audio ? AUDIO_ITEM : ""}
+${args.audio ? audioItem(args.transcript !== false) : ""}
 ${HANDOFF_RULES}
 ## Produce
 Write process_spec.md next to this package (not inside the package folder), containing:

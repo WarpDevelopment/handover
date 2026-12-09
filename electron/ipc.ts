@@ -24,6 +24,7 @@ import type { NarrationLanguage } from "../common/narration";
 import { buildDebugInfo, writeDebugBundle } from "./debug-bundle";
 import { runDoctor } from "./doctor";
 import { createLogger } from "./logger";
+import { decodeAudioFile } from "./audio/decode";
 import type { AudioRecorder } from "./audio/recorder";
 import type { NarrationManager } from "./narration/manager";
 import type { RecorderController } from "./recorder/controller";
@@ -235,6 +236,7 @@ export function registerIpc(
         packageId,
         toolVersion: app.getVersion(),
         includeAudio,
+        decodeAudio: (file) => decodeAudioFile(file),
       });
       if (result.zip) shell.showItemInFolder(result.zip);
       if (!result.ok) log.warn("package export problem:", result.error, result.validationErrors ?? "");

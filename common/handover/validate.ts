@@ -255,6 +255,17 @@ export async function validatePackage(dir: string): Promise<ValidationResult> {
   } else if (audioIncluded === false && hasAudio) {
     errors.push("media: audio_included is false but the package holds audio files");
   }
+  // media.audio lists exactly the audio files, and is present exactly when audio is included.
+  const audioMeta = (manifest.media as { audio?: { segments?: { path?: unknown }[] } } | undefined)?.audio;
+  if (audioIncluded === true && !audioMeta) errors.push("media: audio_included is true but media.audio is missing");
+  if (audioIncluded !== true && audioMeta) errors.push("media: media.audio is set but audio_included is not true");
+  if (audioMeta) {
+    const listed = (audioMeta.segments ?? []).map((s) => String(s.path)).sort();
+    const present = files.filter((f) => f.path.startsWith("audio/")).map((f) => f.path).sort();
+    if (JSON.stringify(listed) !== JSON.stringify(present)) {
+      errors.push("media: media.audio.segments does not list exactly the audio files in the package");
+    }
+  }
   // Every image a step names exists.
   for (const s of steps) {
     for (const frame of [s.before, s.after] as ({ full?: { path: string }; full_annotated?: { path: string }; crop?: { path: string } } | undefined)[]) {
