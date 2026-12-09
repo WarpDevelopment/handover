@@ -71,7 +71,8 @@ const instanceReady = registerSingleInstance(app, {
   isQuitting: () => quitReady || quitTask !== null,
   isRecording: () => recorder.state === "recording",
   showRecorder: () => { showRecorderWindow(); },
-  showRecordingControls,
+  // Opening Handover again while recording asks for the bar, so a minimized bar comes back.
+  showRecordingControls: () => showRecordingControls({ restore: true }),
 });
 if (!instanceReady) {
   // Only this uninitialized duplicate exits; the running instance keeps its work.
@@ -344,6 +345,14 @@ function ensureRecordingControlsWindow(): BrowserWindow {
   }
   controlsExpanded = false;
   recordingControlsWindow = createRecordingControlsWindow();
+  const bar = recordingControlsWindow;
+  // Minimized, the bar needs a taskbar button, or there is no way to bring it back.
+  bar.on("minimize", () => {
+    if (!bar.isDestroyed()) bar.setSkipTaskbar(false);
+  });
+  bar.on("restore", () => {
+    if (!bar.isDestroyed()) bar.setSkipTaskbar(true);
+  });
   recordingControlsWindow.on("closed", () => {
     recordingControlsWindow = null;
     controlsExpanded = false;
@@ -427,7 +436,7 @@ async function requestStopRecording(): Promise<void> {
   const result = await recorder.stop();
   if (!result.requiresTerminalConfirmation) return;
   const win = ensureRecordingControlsWindow();
-  showRecordingControls();
+  showRecordingControls({ restore: true });
   const notify = () => {
     if (!win.isDestroyed()) {
       win.webContents.send(IPC.terminalFinishConfirmationRequested);
@@ -437,8 +446,16 @@ async function requestStopRecording(): Promise<void> {
   else notify();
 }
 
-function showRecordingControls(): void {
+/**
+ * Show the recording bar. A bar the person minimized stays minimized on routine status updates;
+ * `restore` brings it back, for a moment that needs the person (the stop confirmation).
+ */
+function showRecordingControls(options: { restore?: boolean } = {}): void {
   const win = ensureRecordingControlsWindow();
+  if (win.isMinimized()) {
+    if (!options.restore) return;
+    win.restore();
+  }
   clampRecordingControlsWindow(win);
   if (!win.isVisible()) win.showInactive();
   // On Windows the bar must not rise above the freeze overlay (APP-10).
@@ -766,7 +783,7 @@ app.whenReady().then(async () => {
       requestStartRecording,
       requestStopRecording,
       showRecorderWindow,
-      showRecordingControls,
+      () => showRecordingControls({ restore: true }),
       () => void saveDiagnostics(),
     );
   } catch (err) {

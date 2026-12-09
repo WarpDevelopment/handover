@@ -89,7 +89,9 @@ export function createRecordingControlsWindow(): BrowserWindow {
     transparent: true,
     backgroundColor: "#00000000",
     resizable: false,
-    minimizable: false,
+    // The person can minimize the bar (right-click > Minimize). It has no taskbar button while shown;
+    // main.ts gives it one while it is minimized, so it can be restored from the taskbar.
+    minimizable: true,
     maximizable: false,
     fullscreenable: false,
     closable: false,
