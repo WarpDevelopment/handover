@@ -11,7 +11,7 @@ Build lanes implement **this** document. Use the full spec only to look up a fie
 - URLs are reduced to origin plus path. Query and fragment are dropped.
 - Nothing is sent over the network by the app. There is no telemetry, no sign-in, no AI call and no update check.
 - The package carries no video. By default it also carries no audio, only the narration transcript. The person can tick "Include narration audio" at export for one package. The app then warns that the audio can contain other people's voices (PRV-AUD-03). The option is off again for the next recording. The package never holds the audio as recorded. The export decodes each segment, silences paused time and the speech of deleted steps, and writes 16 kHz mono WAV (§3, `media.audio`).
-- Every window and the README carry the banner "TEST BUILD — use test data only, not real client data".
+- The package README and PROCESS.md carry the line "TEST BUILD — use test data only, not real client data". The app windows do not show a banner.
 
 ## 2. Folder layout
 ```

@@ -12,7 +12,7 @@ test("recording controls start bottom-center inside the work area", () => {
   const workArea = { x: -1920, y: 0, width: 1920, height: 1040 };
   assert.deepEqual(initialRecordingControlsBounds(workArea), {
     x: -1920 + (1920 - RECORDING_CONTROLS_SIZE.width) / 2,
-    y: 922,
+    y: 946, // bottom edge unchanged: 1040 - 18 margin - 76
     width: RECORDING_CONTROLS_SIZE.width,
     height: RECORDING_CONTROLS_SIZE.collapsedHeight,
   });
@@ -39,9 +39,9 @@ test("recording controls clamp to negative-coordinate and small displays", () =>
 test("overlay panel expansion preserves the bar's bottom edge", () => {
   const workArea = { x: 0, y: 0, width: 1440, height: 900 };
   const width = RECORDING_CONTROLS_SIZE.width;
-  const collapsed = { x: 440, y: 782, width, height: 100 };
+  const collapsed = { x: 440, y: 782, width, height: 76 };
   const expanded = resizeRecordingControlsBounds(collapsed, true, workArea);
-  assert.deepEqual(expanded, { x: 440, y: 608, width, height: 274 });
+  assert.deepEqual(expanded, { x: 440, y: 608, width, height: 250 });
   assert.equal(expanded.y + expanded.height, collapsed.y + collapsed.height);
   assert.deepEqual(
     resizeRecordingControlsBounds(expanded, false, workArea),
