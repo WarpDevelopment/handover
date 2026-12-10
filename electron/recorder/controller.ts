@@ -828,7 +828,9 @@ export class RecorderController {
       this.endExplainInternal({ cancelled: true });
       this.deps.onExplainAborted?.();
     }
-    if (this.paused) this.closePauseGap(store, false);
+    // A pause closes only after the microphone is off (below). The microphone records until
+    // disable() returns (up to STOP_TIMEOUT_MS), and that speech must stay inside the silenced pause.
+    // Until then the bus stays blocked, as for any pause.
     // Audio is flushed before
     // video so the mic-off boundary is anchored as close as possible to the click.
     try {
@@ -843,6 +845,7 @@ export class RecorderController {
         log.warn("microphone stop failed:", error instanceof Error ? error.message : error);
       }
     }
+    if (this.paused) this.closePauseGap(store, false);
 
     let videoStartEpoch: number | null = null;
     this.releaseVideoFeed();
