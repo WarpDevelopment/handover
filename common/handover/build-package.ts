@@ -1111,6 +1111,11 @@ export async function buildPackageDetailed(
       droppedSpeech.push({ start: p.record.t_ms, end: p.record.t_end_ms });
     }
   }
+  // A deleted step's own time is silenced too. Without this, its speech stays audible when no
+  // transcript segment was attached to it: no transcript yet, none found, or quiet speech dropped.
+  for (const s of draftSteps) {
+    if (deleted.has(s.id)) droppedSpeech.push({ start: s.draft.tMs, end: s.tEnd });
+  }
   for (const s of stepRecords) s.annotation_ids.sort();
 
   // Highlights are drawn only into `*_full_annotated.png`, on top of the (already blurred) full image.

@@ -809,12 +809,35 @@ test("a deleted step's narration is silenced in the audio, and silence is given 
     { ...CTX, renderAudio: r.renderAudio },
   );
   assert.ok(!text(files, "annotations.jsonl").includes(spoken.text.text), "the narration left with its step");
-  const s = spoken.t_ms - 250 - 2000;
-  const e = spoken.t_end_ms + 250 - 2000;
+  // The narration and the deleted step's own time are both silenced; here they touch, so they merge.
+  const step = steps(plain).find((x) => x.step_id === spoken.step_ids[0]);
+  assert.ok(step, "precondition: the narration's step is in steps.jsonl");
+  const s = Math.min(spoken.t_ms, step.t_start_ms) - 250 - 2000;
+  const e = Math.max(spoken.t_end_ms, step.t_end_ms) + 250 - 2000;
   assert.deepEqual(r.calls[0].silence, [
     { start: s, end: e },
     { start: 12750 - 2000, end: 15250 - 2000 },
   ]);
+});
+
+test("a deleted step's own time is silenced in the audio, even with no transcript", async () => {
+  const { session } = await load();
+  // No transcript: the export ran before transcription, or it found no speech.
+  const silent: SessionInput = { ...session, narration: [], audio: WHOLE_SESSION_AUDIO };
+  const before = await buildPackage({ ...silent, audio: [] }, [], CTX);
+  const victim = text(before, "steps.jsonl").split("\n").filter(Boolean).map((l) => JSON.parse(l))[2];
+  assert.ok(victim, "precondition: the fixture has a third step");
+  const r = recordingRenderer();
+  await buildPackage(silent, [{ edit_id: "eDel", at: "t", op: "delete_step", step_id: victim.step_id }], {
+    ...CTX,
+    renderAudio: r.renderAudio,
+  });
+  const start = Math.max(0, victim.t_start_ms - 250);
+  const end = victim.t_end_ms + 250;
+  assert.ok(
+    r.calls[0].silence.some((s) => s.start <= start && s.end >= end),
+    `the deleted step ${start}-${end} ms is inside a silenced span: ${JSON.stringify(r.calls[0].silence)}`,
+  );
 });
 
 test("audio without a renderer is refused; without a transcript the handoff says so", async () => {
