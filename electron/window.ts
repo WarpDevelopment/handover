@@ -11,6 +11,7 @@ import {
 } from "./recording-controls-bounds";
 import { overlayBounds } from "../common/handover/overlay-geometry";
 import { RECORDER_WINDOW_WIDTH } from "./recorder-window-sizing";
+import { RECORDING_CONTROLS_WINDOW_FLAGS } from "./recording-controls-minimize";
 import { windowIcon } from "./icons";
 import { windowPreferences } from "./web-preferences";
 export { fitRecorderHeight } from "./recorder-window-sizing";
@@ -89,13 +90,11 @@ export function createRecordingControlsWindow(): BrowserWindow {
     transparent: true,
     backgroundColor: "#00000000",
     resizable: false,
-    // The person can minimize the bar (right-click > Minimize). It has no taskbar button while shown;
-    // main.ts gives it one while it is minimized, so it can be restored from the taskbar.
-    minimizable: true,
+    // The person can minimize the bar (right-click > Minimize): see recording-controls-minimize.ts.
+    ...RECORDING_CONTROLS_WINDOW_FLAGS,
     maximizable: false,
     fullscreenable: false,
     closable: false,
-    skipTaskbar: true,
     title: "Handover: Recording controls",
     webPreferences: windowPreferences({ preload: path.join(dirname, "preload.cjs"), backgroundThrottling: false }),
   });

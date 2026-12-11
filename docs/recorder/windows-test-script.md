@@ -6,7 +6,7 @@ For every step, write what you saw in the line **"What happened: ____"**, or in 
 
 ## Before you start
 
-- **Test data only.** Use made-up text, as this script says. Do not open client files, client websites or real passwords while Handover is recording. The app shows a banner, "TEST BUILD — use test data only, not real client data", as a reminder.
+- **Test data only.** Use made-up text, as this script says. Do not open client files, client websites or real passwords while Handover is recording.
 - **Time:** about 30 to 40 minutes.
 - **You need:** a Windows 11 x64 laptop where you can install apps for your own user (the installer is per-user and should not need admin rights), an internet connection for the download and for one web page, and (for the narration check) a working microphone. A second monitor is optional.
 - **Privacy, in plain words:** Handover does not record what you type, does not read what is inside text boxes, does not read your clipboard, does not record audio or video into the package (only a written transcript of what you say), and does not send anything over the internet. If you want to check, `3-Release-notes.md` explains each point, including what the tester run showed about window titles and screenshots.
@@ -68,11 +68,10 @@ What happened: ____
 
 ### 5. First launch
 1. If Handover did not start, open it from the Start menu (type "Handover").
-2. Look at the top of the window for the banner **"TEST BUILD — use test data only, not real client data"**.
-3. Look for a small Handover icon near the clock (bottom right). If it is not there, click the little **^** arrow to see hidden icons.
-4. If Windows Firewall asks to allow Handover on networks, note it and click **Cancel** or "Cancel/Deny". (Handover should not need the network. This prompt appearing is itself worth reporting.)
+2. Look for a small Handover icon near the clock (bottom right). If it is not there, click the little **^** arrow to see hidden icons.
+3. If Windows Firewall asks to allow Handover on networks, note it and click **Cancel** or "Cancel/Deny". (Handover should not need the network. This prompt appearing is itself worth reporting.)
 
-What you should see: the Handover window with the test banner, a round record button and a "Narrate" switch.
+What you should see: the Handover window with a round record button and a "Narrate" switch.
 What happened: ____
 
 ---

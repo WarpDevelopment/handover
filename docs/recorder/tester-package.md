@@ -24,7 +24,7 @@ Build lanes implement **this** document. Use the full spec only to look up a fie
 ├── annotations.jsonl     highlights, comments, narration
 ├── gaps.jsonl            pauses and capture problems (may be empty)
 ├── audio/                only when "Include narration audio" was ticked
-│   └── segment-0001.webm
+│   └── segment-0001.wav      16-bit PCM, 16 kHz, mono, with silenced spans (§3 `media`)
 └── media/
     ├── S01_before_full.png
     ├── S01_before_crop.png              800×500 logical px around the target
@@ -172,6 +172,8 @@ Evidence tier: `T3` = `accessibility`, `T2` = `accessibility_weak`, `T0` = `visu
 - open questions ranked by how much they block automation;
 - steps unsafe to automate.
 
+When the package holds narration audio, the reading order adds item 7, `audio/`: the files are the person's narration, included at their request; `manifest.media.audio.segments` places each file on the recording timeline; the spans in `manifest.media.audio.silenced` are silent on purpose and must not be guessed at. When the package also has a transcript, Claude quotes the transcript, not its own hearing, as [user]; without one, words Claude transcribes itself are [user] only when quoted, and it says it transcribed them.
+
 Keep the Rules section as written, including "do not invent steps inside gaps" and "label every statement [observed]/[user]/[inferred]".
 
 ## 7. Diagnostics file (not part of the package)
@@ -191,6 +193,7 @@ It never contains screenshots, transcripts or comments. The tester sends this zi
 - step ids run `S01…Sn` with no holes;
 - every `annotation_ids` / `step_ids` reference resolves;
 - `task_ms + explain_ms + paused_ms = duration_ms`;
-- `image_count` equals the number of PNGs.
+- `image_count` equals the number of PNGs;
+- `media.audio_included`, `media.audio` and the `audio/` files agree: `audio_included: true` needs audio files and `media.audio`; `media.audio` needs `audio_included: true`; `audio_included: false` allows no audio files; `media.audio.segments` lists exactly the audio files in `files`.
 
 The unit tests include one golden package built from a synthetic session (no OS access) that validates, and `PROCESS.md` byte-equal to a committed golden file.

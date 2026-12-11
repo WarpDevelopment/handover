@@ -61,6 +61,9 @@ function mergeProcess(meta: SessionMeta, raw: string | null): ProcessInfo {
   };
 }
 
+/** The single audio file of a recording made before audio was saved in segments. */
+const LEGACY_AUDIO_FILE = "audio.webm";
+
 /**
  * The narration audio segments listed in `audio.json`, with their place on the session timeline.
  * A segment whose file is missing is skipped; a path that leaves the session's `audio/` folder is
@@ -77,8 +80,12 @@ export async function readSessionAudio(dir: string, startedAt: number): Promise<
   for (const segment of list) {
     const file = segment.file;
     if (typeof file !== "string") continue;
-    const m = /^audio\/([A-Za-z0-9._-]+)\.webm$/.exec(file);
-    if (!m) continue;
+    // A recording made before segments existed (before 28 July) has one audio.webm at the session
+    // root. It is that recording's only segment, so it gets the first segment's name.
+    const legacy = file === LEGACY_AUDIO_FILE;
+    const m = legacy ? null : /^audio\/([A-Za-z0-9._-]+)\.webm$/.exec(file);
+    if (!legacy && !m) continue;
+    const name = legacy ? "segment-0001" : m![1];
     const startEpoch = num(segment.startEpoch);
     const tStartMs = num(segment.sessionStartMs) ?? (startEpoch !== undefined ? startEpoch - startedAt : undefined);
     const durationMs = num(segment.durationMs);
@@ -92,7 +99,7 @@ export async function readSessionAudio(dir: string, startedAt: number): Promise<
       if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw err;
     }
-    out.push({ name: m[1], source, tStartMs: Math.round(tStartMs), tEndMs: Math.round(tEndMs) });
+    out.push({ name, source, tStartMs: Math.round(tStartMs), tEndMs: Math.round(tEndMs) });
   }
   return out;
 }

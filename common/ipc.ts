@@ -243,7 +243,7 @@ export interface DebugBundleResult {
 
 /** Choices the person makes when exporting a recording. */
 export interface ExportPackageOptions {
-  /** Put the narration audio (`audio/segment-NNNN.webm`) in the package. */
+  /** Put the narration audio in the package, as silenced WAV files (`audio/segment-NNNN.wav`). */
   includeAudio?: boolean;
 }
 

@@ -7,6 +7,8 @@
 //     then images. No dataflow.json, prompts.jsonl, readiness.json, a11y/ or schema folder.
 //     The image paragraph drops `manifest.media.image_policy` (the tester manifest has none).
 //   - "Produce": asks for `process_spec.md`, written next to the package.
+//   - "Read in this order" adds item 7, audio/, only when the person included their narration
+//     audio (see audioItem below).
 
 export const HANDOFF_RULES = `## Rules
 - Label every statement [observed] (in steps or images), [user] (said, typed or chosen by the

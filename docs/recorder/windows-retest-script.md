@@ -2,7 +2,7 @@
 
 Thank you again. This is a short second round on **the build you were sent with this script**, for the same tester. It covers only six things that went wrong or looked odd on 24 Nov. Nothing you see can be "your fault". Write what you saw on the line **"What happened: ____"** and in the small **results table at the end of this file**. Take a screenshot (Windows key + Shift + S) whenever something looks wrong.
 
-**Test data only**, as before. The "TEST BUILD" banner is still there as a reminder.
+**Test data only**, as before.
 
 ## Before you start
 

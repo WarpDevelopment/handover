@@ -66,6 +66,12 @@ import {
   redockLibrary,
   setRecordingControlsExpanded,
 } from "./window";
+import {
+  alertRecordingControls,
+  microphoneErrorStarted,
+  revealRecordingControls,
+  wireRecordingControlsTaskbar,
+} from "./recording-controls-minimize";
 
 const instanceReady = registerSingleInstance(app, {
   isQuitting: () => quitReady || quitTask !== null,
@@ -219,7 +225,8 @@ function overlayWindow(display: Electron.Display): OverlayWindow {
       void freeze.cancel();
       // Say why Explain vanished instead of leaving the user guessing.
       const bar = recordingControlsWindow;
-      if (bar && !bar.isDestroyed()) bar.webContents.send(IPC.actionError, "Explain could not open. Try again.");
+      // A minimized bar is restored first, so the person sees the error (it clears after 8 s).
+      if (bar) alertRecordingControls(bar, () => bar.webContents.send(IPC.actionError, "Explain could not open. Try again."));
     },
     log,
   });
@@ -280,7 +287,7 @@ const explainHotkey = new ExplainHotkey(
     void startExplain().then((result) => {
       if (result.ok) return;
       const bar = recordingControlsWindow;
-      if (bar && !bar.isDestroyed()) bar.webContents.send(IPC.actionError, result.error ?? "Explain did not start.");
+      if (bar) alertRecordingControls(bar, () => bar.webContents.send(IPC.actionError, result.error ?? "Explain did not start."));
     });
   },
   log,
@@ -345,14 +352,7 @@ function ensureRecordingControlsWindow(): BrowserWindow {
   }
   controlsExpanded = false;
   recordingControlsWindow = createRecordingControlsWindow();
-  const bar = recordingControlsWindow;
-  // Minimized, the bar needs a taskbar button, or there is no way to bring it back.
-  bar.on("minimize", () => {
-    if (!bar.isDestroyed()) bar.setSkipTaskbar(false);
-  });
-  bar.on("restore", () => {
-    if (!bar.isDestroyed()) bar.setSkipTaskbar(true);
-  });
+  wireRecordingControlsTaskbar(recordingControlsWindow);
   recordingControlsWindow.on("closed", () => {
     recordingControlsWindow = null;
     controlsExpanded = false;
@@ -452,10 +452,7 @@ async function requestStopRecording(): Promise<void> {
  */
 function showRecordingControls(options: { restore?: boolean } = {}): void {
   const win = ensureRecordingControlsWindow();
-  if (win.isMinimized()) {
-    if (!options.restore) return;
-    win.restore();
-  }
+  if (!revealRecordingControls(win, options)) return;
   clampRecordingControlsWindow(win);
   if (!win.isVisible()) win.showInactive();
   // On Windows the bar must not rise above the freeze overlay (APP-10).
@@ -491,11 +488,17 @@ async function requestStartRecording(): Promise<StartResult> {
 }
 
 /** Keep the full HUD and compact overlay mutually exclusive. */
+/** The microphone state of the last status, to restore the bar only when an error starts. */
+let lastMicrophoneState: RecorderStatus["microphone"]["state"] | undefined;
+
 function syncRecordingWindows(status: RecorderStatus): void {
+  const micErrorStarted = microphoneErrorStarted(lastMicrophoneState, status.microphone.state);
+  lastMicrophoneState = status.microphone.state;
   if (status.state === "recording") {
     if (libraryWindow && !libraryWindow.isDestroyed()) libraryWindow.close();
     if (recorderWindow && !recorderWindow.isDestroyed()) recorderWindow.hide();
-    showRecordingControls();
+    // A microphone error restores a minimized bar, so the person sees it.
+    showRecordingControls({ restore: micErrorStarted });
     return;
   }
   // A start emits an idle/starting status before the session folder exists.

@@ -9,6 +9,8 @@ import { createHash } from "node:crypto";
 
 import AdmZip from "adm-zip";
 
+import type { DecodedAudioSink } from "../common/handover/audio-redact";
+import { sha256Hex } from "../common/handover/canonical";
 import { validatePackage } from "../common/handover/validate";
 import { buildPackage } from "../common/handover/build-package";
 import { assertEdit, parseEdits } from "../common/handover/edits";
@@ -365,8 +367,16 @@ async function sessionWithAudio(root: string): Promise<{ session: string; audio:
   return { session, audio };
 }
 
+/** A stand-in for decode.ts: delivers `samples` to the sink in chunks, as the app's decoder does. */
+function decodeSamples(samples: Float32Array, chunk = 256 * 1024) {
+  return async (_file: string, sink: DecodedAudioSink) => {
+    sink.begin(samples.length);
+    for (let offset = 0; offset < samples.length; offset += chunk) sink.chunk(offset, samples.subarray(offset, offset + chunk));
+  };
+}
+
 /** A stand-in for Chromium's decoder: 20 s of a constant, clearly non-silent level at 16 kHz. */
-const fakeDecode = async () => new Float32Array(20 * 16000).fill(0.5);
+const fakeDecode = decodeSamples(new Float32Array(20 * 16000).fill(0.5));
 
 /** The 16-bit sample of a mono 16 kHz WAV at `ms`. */
 function wavSampleAt(wav: Buffer, ms: number): number {
@@ -382,7 +392,7 @@ test("narration audio stays out of the package unless the person asks for it", a
       ...EXPORT_OPTS,
       sessionDir: session,
       destZip: path.join(root, "out", "x.zip"),
-      decodeAudio: async () => (decoded++, fakeDecode()),
+      decodeAudio: async (file, sink) => (decoded++, fakeDecode(file, sink)),
     });
     assert.equal(result.ok, true, JSON.stringify(result.validationErrors ?? result.error));
     assert.equal(decoded, 0, "the audio is not even read");
@@ -489,6 +499,105 @@ test("validate: audio_included must match the audio files in the package", async
     assert.ok(
       (await validatePackage(result.folder!)).errors.includes("media: audio_included is false but the package holds audio files"),
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** Export a package with audio, let `tamper` change it, and return the validation errors. */
+type AudioManifest = { media: Record<string, unknown>; files: { path: string; sha256: string; bytes: number }[] };
+
+/** The validator checks the audio files that manifest.files lists, so the tests change that list. */
+async function audioPackageErrors(tamper: (folder: string, manifest: AudioManifest) => Promise<void>): Promise<string[]> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "handover-export-"));
+  try {
+    const { session } = await sessionWithAudio(root);
+    const result = await exportPackage({ ...EXPORT_OPTS, sessionDir: session, destZip: path.join(root, "out", "x.zip"), includeAudio: true, decodeAudio: fakeDecode });
+    assert.equal(result.ok, true, JSON.stringify(result.validationErrors ?? result.error));
+    const file = path.join(result.folder!, "manifest.json");
+    const manifest = JSON.parse(await readFile(file, "utf8")) as AudioManifest;
+    await tamper(result.folder!, manifest);
+    await writeFile(file, JSON.stringify(manifest));
+    return (await validatePackage(result.folder!)).errors;
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("validate: audio_included true with no audio files in the package is an error", async () => {
+  const errors = await audioPackageErrors(async (folder, manifest) => {
+    await rm(path.join(folder, "audio"), { recursive: true, force: true });
+    manifest.files = manifest.files.filter((f) => !f.path.startsWith("audio/"));
+  });
+  assert.ok(errors.includes("media: audio_included is true but the package holds no audio files"), errors.join("\n"));
+});
+
+test("validate: audio_included true without media.audio is an error", async () => {
+  const errors = await audioPackageErrors(async (_folder, manifest) => {
+    delete manifest.media.audio;
+  });
+  assert.ok(errors.includes("media: audio_included is true but media.audio is missing"), errors.join("\n"));
+});
+
+test("validate: media.audio without audio_included true is an error", async () => {
+  const errors = await audioPackageErrors(async (folder, manifest) => {
+    manifest.media.audio_included = false;
+    await rm(path.join(folder, "audio"), { recursive: true, force: true });
+    manifest.files = manifest.files.filter((f) => !f.path.startsWith("audio/"));
+  });
+  assert.ok(errors.includes("media: media.audio is set but audio_included is not true"), errors.join("\n"));
+});
+
+test("validate: an audio file that media.audio.segments does not list is an error", async () => {
+  const errors = await audioPackageErrors(async (folder, manifest) => {
+    const extra = Buffer.alloc(44);
+    await writeFile(path.join(folder, "audio", "segment-9999.wav"), extra);
+    manifest.files.push({ path: "audio/segment-9999.wav", sha256: sha256Hex(extra), bytes: extra.length });
+  });
+  assert.ok(errors.includes("media: media.audio.segments does not list exactly the audio files in the package"), errors.join("\n"));
+});
+
+test("includeAudio fails closed when the decoded audio is shorter than the segment (a lost chunk)", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "handover-export-"));
+  try {
+    const { session } = await sessionWithAudio(root);
+    const out = path.join(root, "out");
+    const result = await exportPackage({
+      ...EXPORT_OPTS,
+      sessionDir: session,
+      destZip: path.join(out, "x.zip"),
+      includeAudio: true,
+      // The segment lasted 20 s; 18 s decoded means 2 s of audio is missing somewhere.
+      decodeAudio: decodeSamples(new Float32Array(18 * 16000).fill(0.5)),
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /segment-0001.*18000 ms of audio but the segment lasted 20000 ms/);
+    assert.deepEqual(await readdir(out).catch(() => []), [], "nothing is left at the destination");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("includeAudio exports the single audio.webm of a recording made before segments existed", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "handover-export-"));
+  try {
+    const session = path.join(root, "session");
+    await cp(FIXTURE, session, { recursive: true });
+    const { startedAt } = JSON.parse(await readFile(path.join(session, "session.json"), "utf8")) as { startedAt: number };
+    const audio = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]);
+    // The old format: one file at the session root and no segments list.
+    await writeFile(path.join(session, "audio.webm"), audio);
+    await writeFile(
+      path.join(session, "audio.json"),
+      JSON.stringify({ file: "audio.webm", startEpoch: startedAt, stopEpoch: startedAt + 20000, durationMs: 20000, bytes: audio.byteLength }),
+    );
+    const result = await exportPackage({ ...EXPORT_OPTS, sessionDir: session, destZip: path.join(root, "out", "x.zip"), includeAudio: true, decodeAudio: fakeDecode });
+    assert.equal(result.ok, true, JSON.stringify(result.validationErrors ?? result.error));
+    const manifest = JSON.parse(await readFile(path.join(result.folder!, "manifest.json"), "utf8")) as {
+      media: { audio_included: boolean; audio?: { segments: { path: string; t_start_ms: number; t_end_ms: number }[] } };
+    };
+    assert.equal(manifest.media.audio_included, true, "the person asked for the audio, so it must not be left out without a word");
+    assert.deepEqual(manifest.media.audio?.segments, [{ path: "audio/segment-0001.wav", t_start_ms: 0, t_end_ms: 20000 }]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
