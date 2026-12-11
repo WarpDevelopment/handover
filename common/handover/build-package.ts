@@ -26,6 +26,7 @@ import {
   type Rect,
 } from "./geometry";
 import { renderAnnotated, type RenderableHighlight } from "./annotation-render";
+import { AUDIO_SAMPLE_RATE, mergeSpans, SILENCE_PAD_MS, spansInSegment, type SpanMs } from "./audio-redact";
 import { renderHandoffMd } from "./handoff-md";
 import { blurPng, blurRect, clampRect, decode, renderCrop, renderFull } from "./images";
 import { renderProcessMd } from "./process-md";
@@ -594,7 +595,17 @@ export async function buildPackageDetailed(
   // Narration transcript segments attach to the step whose window overlaps most.
   let nextAnnNumber =
     pending.reduce((m, a) => Math.max(m, Number(a.record.annotation_id.slice(4)) || 0), 0) + 1;
+  // The person paused to keep something out of the recording, so speech that overlaps a pause leaves
+  // the transcript; its audio is silenced below (with every pause).
+  const pausedSpans = resolveGaps(events, durationMs)
+    .filter((g) => g.reason === "user_paused")
+    .map((g) => ({ start: g.start, end: g.end }));
+  const droppedSpeech: SpanMs[] = [];
   for (const seg of [...session.narration].sort((a, b) => a.atMs - b.atMs)) {
+    if (pausedSpans.some((p) => seg.atMs < p.end && seg.endMs > p.start)) {
+      droppedSpeech.push({ start: seg.atMs, end: seg.endMs });
+      continue;
+    }
     const overlaps = draftSteps
       .map((s) => {
         const ws = s.draft.tMs - 3000;
@@ -1093,6 +1104,18 @@ export async function buildPackageDetailed(
   for (const a of annotations) {
     for (const sid of a.step_ids) stepById.get(sid)?.annotation_ids.push(a.annotation_id);
   }
+  // Narration that did not reach the package (its step was deleted) must not stay audible either.
+  const keptIds = new Set(annotations.map((a) => a.annotation_id));
+  for (const p of pending) {
+    if (p.record.kind === "narration" && !keptIds.has(p.record.annotation_id)) {
+      droppedSpeech.push({ start: p.record.t_ms, end: p.record.t_end_ms });
+    }
+  }
+  // A deleted step's own time is silenced too. Without this, its speech stays audible when no
+  // transcript segment was attached to it: no transcript yet, none found, or quiet speech dropped.
+  for (const s of draftSteps) {
+    if (deleted.has(s.id)) droppedSpeech.push({ start: s.draft.tMs, end: s.tEnd });
+  }
   for (const s of stepRecords) s.annotation_ids.sort();
 
   // Highlights are drawn only into `*_full_annotated.png`, on top of the (already blurred) full image.
@@ -1207,7 +1230,38 @@ export async function buildPackageDetailed(
       gaps,
     }),
   );
-  put("CLAUDE_HANDOFF.md", renderHandoffMd({ title }));
+  // Narration audio only when the person chose to include it at export (session.audio is then set).
+  // Never as recorded: paused time and the speech the package left out are silenced, padded so no
+  // word edge survives.
+  const audioIn = [...(session.audio ?? [])].sort((a, b) => a.tStartMs - b.tStartMs || (a.name < b.name ? -1 : 1));
+  if (audioIn.length > 0 && !ctx.renderAudio) {
+    throw new Error("Narration audio was requested but this build cannot silence it, so it was not exported.");
+  }
+  const silenced = mergeSpans(
+    [...pausedSpans, ...droppedSpeech].map((s) => ({
+      start: Math.max(0, Math.round(s.start) - SILENCE_PAD_MS),
+      end: Math.min(durationMs, Math.round(s.end) + SILENCE_PAD_MS),
+    })),
+  );
+  const audioSegments: { path: string; t_start_ms: number; t_end_ms: number }[] = [];
+  for (const seg of audioIn) {
+    const p = `audio/${seg.name}.wav`;
+    const bytes = await ctx.renderAudio!(seg, spansInSegment(silenced, seg.tStartMs, seg.tEndMs));
+    put(p, bytes);
+    audioSegments.push({ path: p, t_start_ms: seg.tStartMs, t_end_ms: seg.tEndMs });
+  }
+  const audioIncluded = audioSegments.length > 0;
+  const audioSilenced = audioIncluded
+    ? silenced.filter((s) => audioSegments.some((a) => s.start < a.t_end_ms && s.end > a.t_start_ms))
+    : [];
+  put(
+    "CLAUDE_HANDOFF.md",
+    renderHandoffMd({
+      title,
+      audio: audioIncluded,
+      transcript: annotations.some((a) => a.kind === "narration"),
+    }),
+  );
   put(
     "README.txt",
     `${TEST_BUILD_BANNER}\n\nHandover package ${ctx.package_id}\nStart here: CLAUDE_HANDOFF.md\n`,
@@ -1270,7 +1324,18 @@ export async function buildPackageDetailed(
       image_count: imageCount,
       format: "png",
       video_included: false,
-      audio_included: false,
+      audio_included: audioIncluded,
+      ...(audioIncluded
+        ? {
+            audio: {
+              format: "wav",
+              sample_rate_hz: AUDIO_SAMPLE_RATE,
+              channels: 1,
+              segments: audioSegments,
+              silenced: audioSilenced.map((s) => ({ t_start_ms: s.start, t_end_ms: s.end })),
+            },
+          }
+        : {}),
     },
     privacy: { reviewed_by_user: true, reviewed_at: ctx.reviewed_at ?? ctx.exported_at, test_build: true },
     files: fileEntries,

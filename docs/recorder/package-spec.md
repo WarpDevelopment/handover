@@ -94,7 +94,7 @@ lockdown-register-afs__pkg_01JDX7Q9ZK3V8M2N4P6R8T0W2Y.handover/
 
 Rules:
 - File names in `media/`, `a11y/` and `anchors/` start with the step id, so `ls` reads in process order.
-- **No video and no audio.** `media.video_included` and `media.audio_included` are `false` in v0.1. The Claude API takes text, images and PDFs, not audio; the package carries the reviewed transcript as narration annotations.
+- **No video and no audio.** `media.video_included` and `media.audio_included` are `false` in v0.1. The Claude API takes text, images and PDFs, not audio; the package carries the reviewed transcript as narration annotations. (The tester build adds opt-in, silenced WAV audio: see `tester-package.md` §1 and §3, which win for that build.)
 - Images are PNG. Metadata (EXIF, XMP, text chunks) is stripped. Redactions are burned into pixels.
 - Never draw step badges or margins on images.
 - `anchors/` images do not count toward `media.image_count` and are not in the Claude reading order.

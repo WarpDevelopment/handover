@@ -10,8 +10,8 @@ Build lanes implement **this** document. Use the full spec only to look up a fie
 - Password fields: when `is_password` (macOS `AXSecureTextField`, UIA `IsPassword`) is true, the element name is kept but no value is read, and the step's before frame gets a blurred rectangle over the field bounds.
 - URLs are reduced to origin plus path. Query and fragment are dropped.
 - Nothing is sent over the network by the app. There is no telemetry, no sign-in, no AI call and no update check.
-- The package carries no audio and no video, only the narration transcript.
-- Every window and the README carry the banner "TEST BUILD — use test data only, not real client data".
+- The package carries no video. By default it also carries no audio, only the narration transcript. The person can tick "Include narration audio" at export for one package. The app then warns that the audio can contain other people's voices (PRV-AUD-03). The option is off again for the next recording. The package never holds the audio as recorded. The export decodes each segment, silences paused time and the speech of deleted steps, and writes 16 kHz mono WAV (§3, `media.audio`).
+- The package README and PROCESS.md carry the line "TEST BUILD — use test data only, not real client data". The app windows do not show a banner.
 
 ## 2. Folder layout
 ```
@@ -23,6 +23,8 @@ Build lanes implement **this** document. Use the full spec only to look up a fie
 ├── steps.jsonl           one step per line
 ├── annotations.jsonl     highlights, comments, narration
 ├── gaps.jsonl            pauses and capture problems (may be empty)
+├── audio/                only when "Include narration audio" was ticked
+│   └── segment-0001.wav      16-bit PCM, 16 kHz, mono, with silenced spans (§3 `media`)
 └── media/
     ├── S01_before_full.png
     ├── S01_before_crop.png              800×500 logical px around the target
@@ -46,7 +48,7 @@ All JSON is UTF-8 with sorted keys and LF line endings. `jsonl` files have one o
 | `recording` | `{started_at, ended_at, timezone (IANA), duration_ms, task_ms, explain_ms, paused_ms, step_count}` where `task_ms + explain_ms + paused_ms = duration_ms` |
 | `capture` | `{capabilities: {input_mouse: bool, a11y_hit: bool, capture_backend: string, keyboard: "none"}, helper: {present: bool, version?: string, error?: string}}` |
 | `displays` | `[{display_id: "d0", global_space: "macos_global_points"\|"windows_virtual_px", origin_global: [x,y], size_dpx: [w,h], scale_factor, primary}]` |
-| `media` | `{image_profile: "standard", image_count, format: "png", video_included: false, audio_included: false}` |
+| `media` | `{image_profile: "standard", image_count, format: "png", video_included: false, audio_included}`. `audio_included` is `false` unless the person chose "Include narration audio". When it is `true`, the package holds `audio/segment-NNNN.wav` files (16-bit PCM, 16 kHz, mono), `files` lists them, and `media.audio` is `{format: "wav", sample_rate_hz: 16000, channels: 1, segments: [{path, t_start_ms, t_end_ms}], silenced: [{t_start_ms, t_end_ms}]}`. `segments` places each file on the recording timeline (file second 0 is `t_start_ms`). `silenced` lists the spans set to zero: every `user_paused` gap, and every narration segment the package left out (spoken during a pause, or on a deleted step), each padded by 250 ms and merged. Narration that overlaps a pause is also left out of `annotations.jsonl`. When the session has audio but no decoder can silence it, the export fails and writes nothing. The validator rejects a package where the flag, `media.audio` and the files disagree. |
 | `privacy` | `{reviewed_by_user: true, reviewed_at, test_build: true}` |
 | `files` | `[{path, sha256, bytes}]` for every file except `manifest.json` and the zip |
 
@@ -127,7 +129,7 @@ Highlight render (fixed): rect and arrow 3 px `#E5484D`, arrow with a 12 px fill
 - **Timing.** Explain steps are ordered by time like any other step. Their time counts in `explain_ms`, not in `task_ms`.
 - **In PROCESS.md** the step shows `evidence explain`, and its Where line is `<app.name> › <window title> (explain)`.
 
-A narration segment attaches to the step whose `[t_start_ms − 3 s, t_end_ms + 1 s]` window it overlaps most; `anchor_confidence < 0.6` when it overlaps more than one step.
+A narration segment attaches to the step whose `[t_start_ms − 3 s, t_end_ms + 1 s]` window it overlaps most; `anchor_confidence < 0.6` when it overlaps more than one step. A segment that overlaps no step keeps `step_ids: []`, and PROCESS.md lists it under "Narration not linked to a step".
 
 ### 4.5 `gaps.jsonl`
 `{gap_id: "gap_0001", t_start_ms, t_end_ms, reason, after_step?, before_step?}` with reason ∈ `user_paused`, `helper_restart`, `capture_lost`, `permission_lost`, `elevated_window` (an administrator window was in front; optional `process` names it). Freeze time is not a gap; it is `explain_ms`.
@@ -152,6 +154,9 @@ Rendered by deterministic code from the package data (no model), following `pack
 - Narration: "<text>" `[narration, ann_…]`        one line per narration segment on the step
 - Images: <before full>, <before full annotated>, <before crop>, <after full>
 
+## Narration not linked to a step                    only when at least one narration segment is on no step
+- At <t_ms as a duration>: "<text>" `[narration, ann_…]`        in time order
+
 ## What the recorder could not see
 - <gap_id> (<after_step|start> → <before_step|end>): <reason phrase>, <duration>.
 - <step_id>: no control identified (<unavailable.reason>); the target is pixels only.
@@ -166,6 +171,8 @@ Evidence tier: `T3` = `accessibility`, `T2` = `accessibility_weak`, `T0` = `visu
 - systems used;
 - open questions ranked by how much they block automation;
 - steps unsafe to automate.
+
+When the package holds narration audio, the reading order adds item 7, `audio/`: the files are the person's narration, included at their request; `manifest.media.audio.segments` places each file on the recording timeline; the spans in `manifest.media.audio.silenced` are silent on purpose and must not be guessed at. When the package also has a transcript, Claude quotes the transcript, not its own hearing, as [user]; without one, words Claude transcribes itself are [user] only when quoted, and it says it transcribed them.
 
 Keep the Rules section as written, including "do not invent steps inside gaps" and "label every statement [observed]/[user]/[inferred]".
 
@@ -186,6 +193,7 @@ It never contains screenshots, transcripts or comments. The tester sends this zi
 - step ids run `S01…Sn` with no holes;
 - every `annotation_ids` / `step_ids` reference resolves;
 - `task_ms + explain_ms + paused_ms = duration_ms`;
-- `image_count` equals the number of PNGs.
+- `image_count` equals the number of PNGs;
+- `media.audio_included`, `media.audio` and the `audio/` files agree: `audio_included: true` needs audio files and `media.audio`; `media.audio` needs `audio_included: true`; `audio_included: false` allows no audio files; `media.audio.segments` lists exactly the audio files in `files`.
 
 The unit tests include one golden package built from a synthetic session (no OS access) that validates, and `PROCESS.md` byte-equal to a committed golden file.

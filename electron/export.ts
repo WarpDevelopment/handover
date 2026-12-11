@@ -10,6 +10,7 @@ import path from "node:path";
 
 import { ZipArchive } from "archiver";
 
+import { renderSilencedWav, type DecodedAudioSink } from "../common/handover/audio-redact";
 import { buildPackage, packageFolderName } from "../common/handover/build-package";
 import { isoWithOffset, ulid } from "../common/handover/canonical";
 import { readSessionInput } from "../common/handover/read-session";
@@ -34,6 +35,15 @@ export interface ExportOptions {
   timezone?: string;
   /** Use this package id instead of making one (the save dialog already showed the name built from it). */
   packageId?: string;
+  /** Put the session's narration audio in the package (`audio/`). Off unless the person chose it. */
+  includeAudio?: boolean;
+  /**
+   * Decodes a recorded audio file to mono 16 kHz samples, chunk by chunk into `sink`
+   * (electron/audio/decode.ts in the app).
+   * Required when `includeAudio` is set and the session has audio: without it the export fails
+   * rather than put unsilenced audio in the package.
+   */
+  decodeAudio?: (file: string, sink: DecodedAudioSink) => Promise<void>;
   /** Injected for tests; defaults to {@link validatePackage}. */
   validate?: typeof validatePackage;
   /** Injected for tests. */
@@ -93,7 +103,8 @@ async function writeZip(
     archive.pipe(out);
     // A fixed timestamp keeps the zip bytes stable for a given package.
     for (const [p, bytes] of [...files.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      archive.append(Buffer.from(bytes), { name: `${folderName}/${p}`, date });
+      // A view on the same memory, not a copy: a WAV can be large (PR #10 review).
+      archive.append(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { name: `${folderName}/${p}`, date });
     }
     void archive.finalize();
   });
@@ -161,7 +172,7 @@ export async function exportPackage(opts: ExportOptions): Promise<ExportResult> 
       environment: currentEnvironment(),
       helper: opts.helper ?? { present: false },
       captureBackend: opts.captureBackend ?? "electron-desktop-capturer",
-    });
+    }, { includeAudio: opts.includeAudio === true });
     // The transcript is part of the package. If the bytes used for this build are not the ones the
     // user reviewed, refuse (the check in the IPC and this read are separate moments).
     const marker = await readReviewedMarker(opts.sessionDir);
@@ -179,6 +190,20 @@ export async function exportPackage(opts: ExportOptions): Promise<ExportResult> 
       tool_version: opts.toolVersion,
       ...(marker ? { reviewed_at: marker.reviewed_at } : {}),
     };
+    if (session.audio && session.audio.length > 0) {
+      const decode = opts.decodeAudio;
+      if (!decode) throw new Error("Narration audio was requested but no audio decoder is available.");
+      ctx.renderAudio = async (segment, silence) => {
+        try {
+          return await renderSilencedWav((sink) => decode(segment.source, sink), silence, segment.tEndMs - segment.tStartMs);
+        } catch (err) {
+          throw new Error(
+            `Could not prepare the narration audio (${segment.name}): ${err instanceof Error ? err.message : String(err)}. ` +
+              "Export again without \"Include narration audio\".",
+          );
+        }
+      };
+    }
     const files = await buildPackage(session, edits, ctx);
 
     const folderName = packageFolderName(session.process.title, ctx.package_id);

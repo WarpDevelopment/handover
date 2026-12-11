@@ -4,14 +4,36 @@ import { fileURLToPath } from "node:url";
 
 import { BrowserWindow, ipcMain, type IpcMainEvent } from "electron";
 
+import { AUDIO_SAMPLE_RATE, type DecodedAudioSink } from "../../common/handover/audio-redact";
+
 const dirname = path.dirname(fileURLToPath(import.meta.url));
-const SAMPLE_RATE = 16_000;
 const CHUNK_SAMPLES = 256 * 1024;
 const MAX_SAMPLES = 256 * 1024 * 1024;
 const DECODE_TIMEOUT_MS = 10 * 60_000;
 
-/** Decode and downmix a WebM narration file through Chromium's built-in codecs. */
+/** Decode and downmix a WebM narration file through Chromium's built-in codecs, into one array. */
 export async function decodeAudioFile(audioPath: string, signal?: AbortSignal): Promise<Float32Array> {
+  let samples: Float32Array | null = null;
+  await decodeAudioInto(
+    audioPath,
+    {
+      begin: (length) => { samples = new Float32Array(length); },
+      chunk: (offset, chunk) => { samples!.set(chunk, offset); },
+    },
+    signal,
+  );
+  return samples!;
+}
+
+/**
+ * Decode and downmix a WebM narration file, passing each chunk to `sink` as it arrives, so the
+ * caller need not hold the whole decoded file. A sink that throws ends the decode with that error.
+ */
+export async function decodeAudioInto(
+  audioPath: string,
+  sink: DecodedAudioSink,
+  signal?: AbortSignal,
+): Promise<void> {
   signal?.throwIfAborted();
   const id = randomUUID();
   const win = new BrowserWindow({
@@ -26,7 +48,7 @@ export async function decodeAudioFile(audioPath: string, signal?: AbortSignal): 
     },
   });
 
-  let samples: Float32Array | null = null;
+  let length = 0;
   let received = 0;
   let settled = false;
   let timeout: NodeJS.Timeout | undefined;
@@ -34,29 +56,35 @@ export async function decodeAudioFile(audioPath: string, signal?: AbortSignal): 
   const abort = () => { if (!win.isDestroyed()) win.destroy(); };
   signal?.addEventListener("abort", abort, { once: true });
 
-  const result = new Promise<Float32Array>((resolve, reject) => {
+  const result = new Promise<void>((resolve, reject) => {
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
       if (timeout) clearTimeout(timeout);
       if (error) reject(error);
-      else if (!samples || received < samples.length) {
-        reject(new Error(`Audio decoder returned ${received} of ${samples?.length ?? 0} samples.`));
+      else if (length === 0 || received < length) {
+        reject(new Error(`Audio decoder returned ${received} of ${length} samples.`));
       } else {
-        resolve(samples);
+        resolve();
       }
     };
 
     const owns = (event: IpcMainEvent, jobId: string) =>
       event.sender === win.webContents && jobId === id;
 
-    const onMeta = (event: IpcMainEvent, jobId: string, length: number) => {
-      if (!owns(event, jobId)) return;
-      if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_SAMPLES) {
-        finish(new Error(`Decoded narration length is invalid: ${length}.`));
+    const onMeta = (event: IpcMainEvent, jobId: string, decodedLength: number) => {
+      if (!owns(event, jobId) || length !== 0) return;
+      if (!Number.isSafeInteger(decodedLength) || decodedLength <= 0 || decodedLength > MAX_SAMPLES) {
+        finish(new Error(`Decoded narration length is invalid: ${decodedLength}.`));
         return;
       }
-      samples = new Float32Array(length);
+      try {
+        sink.begin(decodedLength);
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      length = decodedLength;
     };
     const onChunk = (
       event: IpcMainEvent,
@@ -64,12 +92,17 @@ export async function decodeAudioFile(audioPath: string, signal?: AbortSignal): 
       offset: number,
       chunk: Float32Array,
     ) => {
-      if (!owns(event, jobId) || !samples || !(chunk instanceof Float32Array)) return;
-      if (!Number.isSafeInteger(offset) || offset < 0 || offset + chunk.length > samples.length) {
+      if (!owns(event, jobId) || length === 0 || settled || !(chunk instanceof Float32Array)) return;
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset + chunk.length > length) {
         finish(new Error("Audio decoder returned an out-of-range sample chunk."));
         return;
       }
-      samples.set(chunk, offset);
+      try {
+        sink.chunk(offset, chunk);
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
       received += chunk.length;
     };
     const onDone = (event: IpcMainEvent, jobId: string) => {
@@ -102,7 +135,7 @@ export async function decodeAudioFile(audioPath: string, signal?: AbortSignal): 
         win.webContents.send("audio:decode", {
           id,
           audioPath,
-          sampleRate: SAMPLE_RATE,
+          sampleRate: AUDIO_SAMPLE_RATE,
           chunkSamples: CHUNK_SAMPLES,
         });
       })
@@ -110,7 +143,7 @@ export async function decodeAudioFile(audioPath: string, signal?: AbortSignal): 
   });
 
   try {
-    return await result;
+    await result;
   } finally {
     signal?.removeEventListener("abort", abort);
     removeListeners();

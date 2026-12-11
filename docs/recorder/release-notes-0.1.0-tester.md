@@ -44,7 +44,6 @@ Other known limits:
 - **Narration:** the first narration in a recording may take several seconds to appear.
 - Screenshots are captured as JPEG and saved as PNG, so file sizes can be large. The Windows installer is 627 MB because it includes the speech model.
 - Labels in the test script marked "label may differ slightly" may not match exactly.
-- The Library window does not show the test banner.
 
 ## Privacy, in plain words
 - It does **not** record what you type. There is no keyboard capture.
@@ -55,10 +54,10 @@ Other known limits:
 - On a password field it keeps the field's label but not its content, and covers the field with a blur in that step's screenshot.
 - Web addresses are cut down to the site and page path. Anything after a `?` or `#` is dropped.
 - It does **not** send anything over the internet: no telemetry, no sign-in, no AI service, no update check.
-- The package has **no audio and no video**, only the text transcript of your narration. The raw narration audio does stay on your computer, in `%LOCALAPPDATA%\Handover\sessions\...\audio`. It is never put in the package.
+- The package has **no video**. It has **no audio unless you tick "Include narration audio"** when you export: then it also holds your narration as WAV files, with the time you paused and the speech of steps you deleted made silent. Without the tick, it holds only the text transcript of your narration. The raw narration audio stays on your computer, in `%LOCALAPPDATA%\Handover\sessions\...\audio`, and is never put in the package as recorded.
 - **Uninstalling does not remove your recordings, settings or logs.** These three folders stay until you delete them yourself:
   1. `%LOCALAPPDATA%\Handover`: your recordings, including the narration audio;
   2. `%APPDATA%\Handover`: your settings;
   3. `%APPDATA%\Handover\logs`: the app logs (inside the settings folder).
-- Every window and the README carry the "TEST BUILD" banner.
+- The package's README.txt and PROCESS.md carry a "TEST BUILD" line. The app windows no longer show a banner.
 - The diagnostics zip holds the app log and technical details only. You can open it before sending.

@@ -59,7 +59,30 @@ export interface SessionInput {
   helper: HelperStatus;
   /** e.g. `electron-desktop-capturer`. */
   captureBackend: string;
+  /**
+   * The recorded narration audio segments to put in the package. Present only when the person chose
+   * "Include narration audio" at export; otherwise the package has no audio. The package never holds
+   * these files as recorded: {@link BuildContext.renderAudio} silences paused time and the speech of
+   * deleted steps, and writes WAV.
+   */
+  audio?: AudioSegmentInput[];
 }
+
+export interface AudioSegmentInput {
+  /** The segment's name in the session, e.g. `segment-0001` (from `audio/segment-0001.webm`). */
+  name: string;
+  /** Absolute path of the recorded file. */
+  source: string;
+  /** Segment bounds on the session timeline (ms from session start). */
+  tStartMs: number;
+  tEndMs: number;
+}
+
+/** Decode `segment`, set the samples inside `silence` (ms from the segment start) to zero, return WAV. */
+export type RenderAudio = (
+  segment: AudioSegmentInput,
+  silence: readonly { start: number; end: number }[],
+) => Promise<Uint8Array>;
 
 /** The values that make the export deterministic. */
 export interface BuildContext {
@@ -71,6 +94,8 @@ export interface BuildContext {
   tool_version: string;
   /** When the user finished review (`reviewed.json`), ISO 8601. Defaults to `exported_at`. */
   reviewed_at?: string;
+  /** Required when `SessionInput.audio` is set: the build never puts recorded audio in unchanged. */
+  renderAudio?: RenderAudio;
 }
 
 // --- Edits (append-only, `edits.jsonl`) ---

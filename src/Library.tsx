@@ -276,7 +276,7 @@ function SessionDetail({
         <button className="record-cta" onClick={() => setReviewing(true)}>
           Review steps
         </button>
-        <ExportPackageButton sessionId={summary.id} reviewed={summary.reviewed} />
+        <ExportPackageButton sessionId={summary.id} reviewed={summary.reviewed} hasAudio={summary.hasAudio} />
         <DebugDownload sessionId={summary.id} />
       </header>
       <dl className="detail-facts">
@@ -346,15 +346,34 @@ const SavedGlyph = () => (
   </svg>
 );
 
-/** Exports a recording as a Handover package (a folder and a zip) and reports whether it validated. */
-function ExportPackageButton({ sessionId, reviewed }: { sessionId: string; reviewed: boolean }) {
+/**
+ * Exports a recording as a Handover package (a folder and a zip) and reports whether it validated.
+ * When the recording has narration audio, a checkbox lets the person put that audio in the package.
+ * It is off by default and resets for each recording (privacy: the audio can hold other voices).
+ * The export silences paused time and the speech of deleted steps (build-package.ts).
+ */
+function ExportPackageButton({
+  sessionId,
+  reviewed,
+  hasAudio,
+}: {
+  sessionId: string;
+  reviewed: boolean;
+  hasAudio: boolean;
+}) {
   const [phase, setPhase] = useState<"idle" | "working" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
+  const [includeAudio, setIncludeAudio] = useState(false);
+
+  // A new recording starts with the audio option off again.
+  useEffect(() => {
+    setIncludeAudio(false);
+  }, [sessionId]);
 
   const run = useCallback(async () => {
     setPhase("working");
     setMessage("");
-    const res = await window.handover.exportPackage(sessionId);
+    const res = await window.handover.exportPackage(sessionId, { includeAudio: hasAudio && includeAudio });
     if (res.canceled) {
       setPhase("idle");
     } else if (res.ok) {
@@ -364,13 +383,35 @@ function ExportPackageButton({ sessionId, reviewed }: { sessionId: string; revie
       setMessage(res.validationErrors?.[0] ?? res.error ?? "Couldn't export the package.");
       setPhase("error");
     }
-  }, [sessionId]);
+  }, [sessionId, hasAudio, includeAudio]);
 
   return (
     <div className="debug-dl">
       {phase !== "idle" && phase !== "working" && (
         <span className="debug-dl-note" title={message} role="status">
           {phase === "done" ? message : "Couldn't export"}
+        </span>
+      )}
+      {hasAudio && (
+        <label
+          className="export-audio-opt"
+          title={
+            "Paused time and the speech of steps you deleted are silenced. " +
+            "Everything else you or others said is in the audio. Include it only if everyone heard agreed."
+          }
+        >
+          <input
+            type="checkbox"
+            checked={includeAudio}
+            disabled={phase === "working"}
+            onChange={(e) => setIncludeAudio(e.target.checked)}
+          />
+          Include narration audio
+        </label>
+      )}
+      {hasAudio && includeAudio && (
+        <span className="debug-dl-note" role="note">
+          Paused time and deleted steps are silenced. Other voices are not.
         </span>
       )}
       <button

@@ -7,6 +7,8 @@
 //     then images. No dataflow.json, prompts.jsonl, readiness.json, a11y/ or schema folder.
 //     The image paragraph drops `manifest.media.image_policy` (the tester manifest has none).
 //   - "Produce": asks for `process_spec.md`, written next to the package.
+//   - "Read in this order" adds item 7, audio/, only when the person included their narration
+//     audio (see audioItem below).
 
 export const HANDOFF_RULES = `## Rules
 - Label every statement [observed] (in steps or images), [user] (said, typed or chosen by the
@@ -33,7 +35,27 @@ export const HANDOFF_RULES = `## Rules
 - Times are milliseconds from recording start; the timezone is manifest.recording.timezone.
 `;
 
-export function renderHandoffMd(args: { title: string }): string {
+/**
+ * Added to "Read in this order" only when the person included their narration audio. The
+ * transcript sentence depends on whether the package has any narration text: audio can be
+ * exported before transcription finished, or when it found no speech.
+ */
+function audioItem(transcript: boolean): string {
+  const use = transcript
+    ? `The
+   transcript of it is the narration in annotations.jsonl; listen only to check a passage the
+   transcript gets wrong, and quote the transcript, not your own hearing, as [user].`
+    : `This
+   package has no transcript of it. What you take from listening is [user] only if you quote
+   the words; say that you transcribed them yourself.`;
+  return `7. audio/: the person's narration audio (WAV, 16 kHz mono), included at their request. ${use}
+   manifest.media.audio.segments gives each file's place on the recording timeline (file second 0
+   is t_start_ms). Spans in manifest.media.audio.silenced are silent on purpose: time the person
+   paused, and speech left out of the package. Do not guess what was said there.
+`;
+}
+
+export function renderHandoffMd(args: { title: string; audio?: boolean; transcript?: boolean }): string {
   return `# Handoff: recorded process "${args.title}"
 
 You are reading a recording of one person doing a task on their computer. They reviewed and
@@ -53,7 +75,7 @@ performed and explained, and to produce a process specification that an automati
    media/<step>_before_full*.png for context.
    Coordinates ending in _fpx are in the step's frame space (pixels of *_full.png when it exists);
    crop pixels map back with crop_origin_fpx and crop_scale.
-
+${args.audio ? audioItem(args.transcript !== false) : ""}
 ${HANDOFF_RULES}
 ## Produce
 Write process_spec.md next to this package (not inside the package folder), containing:

@@ -639,6 +639,42 @@ test("the helper's status is saved with the session when recording stops", async
   });
 });
 
+test("a recording stopped while paused keeps the pause open until the microphone is off", async () => {
+  await withSessionsRoot(async (root) => {
+    let micOffEpoch = 0;
+    const audio: SessionAudioRecorder = {
+      start: async () => undefined,
+      enable: async () => undefined,
+      // The real microphone can take up to STOP_TIMEOUT_MS to stop; it records until then.
+      disable: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        micOffEpoch = Date.now();
+      },
+      finish: async () => undefined,
+    };
+    const controller = new RecorderController({
+      resolveConfig: () => ({ ...FULL_CAPTURE, video: false }),
+      buildCollectors: () => [],
+      createAudioRecorder: () => audio,
+      deleteSession: async () => undefined,
+    });
+    const started = await controller.start();
+    assert.equal((await controller.setMicrophoneEnabled(true)).ok, true);
+    assert.equal((await controller.pause()).ok, true);
+    assert.equal((await controller.stop()).ok, true);
+
+    const gaps = (await readFile(path.join(root, started.sessionId!, "events.jsonl"), "utf8"))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { type: string; t: number; epoch: number; payload: { reason?: string; tEndMs?: number } })
+      .filter((l) => l.type === "gap" && l.payload.reason === "user_paused");
+    assert.equal(gaps.length, 2, "the pause opens and closes");
+    const close = gaps[1];
+    assert.ok(close.epoch >= micOffEpoch, "the pause closes only after the microphone stopped");
+    assert.ok((close.payload.tEndMs ?? 0) - gaps[0].t >= 300, "so the silenced pause covers the microphone's last speech");
+  });
+});
+
 async function withSessionsRoot(
   run: (root: string) => Promise<void>,
 ): Promise<void> {

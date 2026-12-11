@@ -247,6 +247,25 @@ export async function validatePackage(dir: string): Promise<ValidationResult> {
   if (media && media.image_count !== pngs.length) {
     errors.push(`media: image_count ${String(media.image_count)} but ${pngs.length} PNGs found`);
   }
+  // audio_included says whether the package holds narration audio (opt-in at export).
+  const audioIncluded = (manifest.media as { audio_included?: unknown } | undefined)?.audio_included;
+  const hasAudio = files.some((f) => f.path.startsWith("audio/"));
+  if (audioIncluded === true && !hasAudio) {
+    errors.push("media: audio_included is true but the package holds no audio files");
+  } else if (audioIncluded === false && hasAudio) {
+    errors.push("media: audio_included is false but the package holds audio files");
+  }
+  // media.audio lists exactly the audio files, and is present exactly when audio is included.
+  const audioMeta = (manifest.media as { audio?: { segments?: { path?: unknown }[] } } | undefined)?.audio;
+  if (audioIncluded === true && !audioMeta) errors.push("media: audio_included is true but media.audio is missing");
+  if (audioIncluded !== true && audioMeta) errors.push("media: media.audio is set but audio_included is not true");
+  if (audioMeta) {
+    const listed = (audioMeta.segments ?? []).map((s) => String(s.path)).sort();
+    const present = files.filter((f) => f.path.startsWith("audio/")).map((f) => f.path).sort();
+    if (JSON.stringify(listed) !== JSON.stringify(present)) {
+      errors.push("media: media.audio.segments does not list exactly the audio files in the package");
+    }
+  }
   // Every image a step names exists.
   for (const s of steps) {
     for (const frame of [s.before, s.after] as ({ full?: { path: string }; full_annotated?: { path: string }; crop?: { path: string } } | undefined)[]) {
